@@ -43,3 +43,7 @@ netimports_cached.csv
 Thumbs.db
 desktop.ini
 .vscode/
+
+# --- Internal / large material: local only, never commit ---
+/docs/
+/data/raw/StateNationalSurvivalRateDifferences*.xlsx

@@ -1,6 +1,6 @@
 # Data
 
-## `raw/` — committed source inputs
+## `raw/` — source inputs (the two Greene/UTK workbooks below are local-only and git-ignored)
 
 | File | Source / provenance | Read by |
 |------|--------------------|---------|
