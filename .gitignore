@@ -44,6 +44,5 @@ Thumbs.db
 desktop.ini
 .vscode/
 
-# --- Internal / large material: local only, never commit ---
+# --- Internal material: local only, never commit ---
 /docs/
-/data/raw/StateNationalSurvivalRateDifferences*.xlsx
