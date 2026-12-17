@@ -44,6 +44,43 @@ note that this doesn't fill for all MY...
 
 # Phase 1: Load Experian data and compute survival rates
 
+## Which file stands for year-end 2024
+
+The delivered zip-level file labelled 2024Q4 (`exp_2024_stock_interim.csv`) holds, state by state, about half of the June-to-December 2024 change that Experian's Velocity tool reports for 2024Q4, for old and new vehicles alike. Its as-of date is not documented; it behaves like a snapshot taken around the end of September 2024 (an inference, not confirmed by Experian). With it, the 2023/24 year-pair shows about half the usual losses and arrivals and 2024/25 about a quarter more than usual.
+
+`snapshot_2024 <- "alt_file"` (the default since 2026-12-08) replaces it with `exp_2024_stock_interim_alt_file.csv`, built from a second zip-level 2024 Q4 file that Experian supplied on 2026-12-07 (`NREL_EVD_US_ZipCode_2024Q4_with_fuel_economy_data.csv`: vehicles only, with make and model). That file is the Velocity 2024Q4 snapshot: its counts equal the Velocity 2024Q4 extract in 93% of state × model year × owner cells, and the two totals differ by 0.01% (32,654 vehicles of model year 0 or before 1967, which Velocity holds and the file does not). The Velocity 2024Q4 national total equals Experian's published Q4 2024 vehicles in operation. Build and checks: `kestrel/velocity_2024q4_6_interim_from_alt_file.R` (local, one scan of the file with DuckDB); working files in the git-ignored `analysis/vel2024q4/`.
+
+- The file goes through the steps and lookup files that built the 2023 and 2025 year-end files: class from make and model (the dictionary, then the renamed-model list `data/raw/class_name_overrides.csv` applied by name and model year), fuel and electric range, county code, owner type. Vehicles in "Unassigned" counties are dropped, as in the other files (33,878). Counts are whole vehicles, valid at county level, and no county is counted twice.
+- Check of the class rule: applied to the make and model counts of the delivered 2023, 2024 and 2025 files, it reproduces the class counts of their interim files within 0.03% in every class × age group (`analysis/vel2024q4/06b_interim_method_check.R`).
+- The file writes combined names without their tilde ("CapriceImpala", "Flex FuelGasoline"); they are restored from the names the other files hold (115,056 vehicles by model name, 159,101 by fuel group). One model is spelled differently ("ID.Buzz", 898 vehicles of model year 2025; "ID. Buzz" in the 2025 and later files and in the dictionary) and takes that spelling, so it is an SUV here as in the 2025 file. 500 vehicles have no class (makes with no model name), as in the delivered files.
+
+`snapshot_2024 <- "velocity"` is the estimate this notebook used from 1 to 8 December 2026, before the second file arrived: `exp_2024_stock_interim_velocity.csv`, built from the Velocity 2024Q4 extract (pulled April 2025; county × vehicle type × size class × fuel × model year × owner type, no make or model). Build and tests: `kestrel/velocity_2024q4_1_crosstab.R` (Kestrel) and `kestrel/velocity_2024q4_2_build.R` (local).
+
+- Velocity's vehicle type and size class are the delivered files' segment, with station wagons moved from Car to CUV/SUV/Wagon. At 2024Q2, where Velocity and the delivered file are the same snapshot, segment plus body style reproduces every Velocity cell of more than 100,000 vehicles to within 0.2%.
+- This pipeline's classes come from make and model, which Velocity lacks. Velocity does give more than vehicle type: each combination of state × type × size × model year × fuel × owner is matched to the same combination in the delivered 2024Q4 file (through its segment field), and divided into classes the way make and model divide it there (for full-size trucks: pickups, heavy-duty pickups, excluded vehicles), then scaled by a June calibration (delivered count ÷ Velocity-based count for the same state, class and model year), which removes vehicles Velocity places in a state that the delivered files leave without one (Kentucky 0.6%, others under 0.3%).
+- Test: the same split applied to the Velocity 2024Q2 extract reproduces the delivered 2024Q2 class counts within 0.02% nationally for cars and SUVs and 0.1% for pickups at ages 2 to 30 (state × class × model-year errors have a standard deviation of 0.1 to 0.2%). Using vehicle type alone (Truck = pickup, Car = car, the rest = SUV) would be off by +27 to +35% for pickups and −2 to −5% for cars.
+- County rows of the delivered 2024 file are scaled by their state cell's factor, so counts are no longer whole numbers and county shares within a state are those of the delivered file. Use the result at state level.
+- Against the second file, the estimate holds up. Year-end 2024 stock at ages 2 to 20 agrees within 0.01% for cars and SUVs; the estimate has 0.08 to 0.11% more pickups. By state × class at ages 2 and over the difference has a median of −0.03% and a 5th to 95th percentile range of −0.20 to +0.01% (largest: Michigan pickups, −0.38%). The estimate also carried about 30,000 vehicles of model year 0 or before 1967, which no interim file holds, and about 1.4% more vehicles aged 51 to 56.
+- Effect on this notebook's outputs of moving from the estimate to the second file (`analysis/vel2024q4/14_compare_outputs_alt_file.R`): year-pairs before 2023/24 are unchanged. National survival at ages 1 to 40 moves by 0.03 points or less on average for cars and SUVs, and by −0.09 points (2023/24) and +0.09 points (2024/25) for pickups. State net-import rates for the two year-pairs move by 0.03 to 0.04 points on average (largest: Michigan pickups 2024/25, −2.56% to −2.17%); window averages move by at most 0.04 points, with no change of sign or significance.
+
+Both replacements share the following:
+
+- Mississippi's 2024 dip exists only in the delivered file, so its two coverage-break rows apply only when `snapshot_2024 <- "delivered"` (column `only_with_2024_file` of the coverage-break list).
+- The 2023 year-end file is unchanged. Losses in 2023/24 remain lower than in 2024/25 (ages 16–20: 6.7% against 8.4%; with the delivered file 4.1% against 10.8%). Since 2026-12-09 the year-end 2024 file is treated as verified, and the averages reported from this notebook use all year-pairs (`yrs_all`); `yrs_no2324` stays only as a comparison window.
+
+```{r snapshot-2024}
+# Run this chunk before any phase below (each phase is otherwise self-contained).
+snapshot_2024 <- "alt_file"   # "alt_file" (second 2024 Q4 file, with make and model), "velocity" (estimate from the Velocity 2024Q4 extract) or "delivered"
+stopifnot(snapshot_2024 %in% c("alt_file", "velocity", "delivered"))
+
+# coverage-break list for the chosen 2024 file
+read_coverage_breaks <- function() {
+  readr::read_csv(here::here("data/raw/state_year_coverage_breaks.csv"), show_col_types = FALSE) |>
+    dplyr::filter(is.na(only_with_2024_file) | only_with_2024_file == snapshot_2024) |>
+    dplyr::select(-only_with_2024_file)
+}
+```
+
 ```{r phase1-functions}
 library(tidyverse); library(patchwork)
 
@@ -60,6 +97,13 @@ process_consecutive_years <- function(year1, year2) {
 
 calculate_survival <- function(pair_of_years, region = "natl", fleet_sep = F, tech_sep = F) {
   data <- processed_data_list[[as.character(pair_of_years)]]
+  # national survival leaves out state-years whose files have coverage breaks
+  # (coverage_breaks, read in phase1-load-and-compute); state rows keep them
+  if (region == "natl") {
+    data <- data |>
+      anti_join(coverage_breaks |> filter(year_pair == as.character(pair_of_years)),
+                by = join_by(state_name))
+  }
   if (fleet_sep & region == "natl" & !tech_sep) {
     data <- data %>%
       mutate(state_name = "USA", county_name = "USA", Tech = "ALL_TECHS")
@@ -114,10 +158,52 @@ directory <- "c:/users/ayip/OneDrive - NREL (1)/from eagle/experian/"
 data_list <- list()
 
 for (year in 2014:2025) {
-  file_path <- paste0(directory, "exp_", year, "_stock_interim.csv")
+  # year-end 2024: one of three files (see "Which file stands for year-end 2024")
+  suffix <- if (year == 2024) c(alt_file = "_alt_file", velocity = "_velocity", delivered = "")[[snapshot_2024]] else ""
+  file_path <- paste0(directory, "exp_", year, "_stock_interim", suffix, ".csv")
   data <- read_csv(file_path)
   data_list[[as.character(year)]] <- data
 }
+
+# The 2023-2025 interim files count 13 counties twice. The county lookup used
+# to build them (state_county_Region.csv in tempo-data) mapped each county of
+# a county / independent-city pair to both county codes, so every row for
+# those counties appears once under each code (3.7-3.8 million extra vehicles,
+# about 20% of the Maryland, Missouri and Virginia totals). Drop the copy
+# under the wrong code. The 2014-2022 files (FIPS_5 column, older build) are
+# not affected. The lookup was corrected on 2026-11-19; on files rebuilt
+# after that, this filter removes nothing.
+doubled_county_rows <- tribble(
+  ~state_name, ~county_name,       ~Region,
+  "Maryland",  "Baltimore",        "24510",
+  "Maryland",  "Baltimore City",   "24005",
+  "Missouri",  "Saint Louis",      "29510",
+  "Missouri",  "Saint Louis City", "29189",
+  "Virginia",  "Bedford",          "51515",
+  "Virginia",  "Fairfax",          "51600",
+  "Virginia",  "Fairfax City",     "51059",
+  "Virginia",  "Franklin",         "51620",
+  "Virginia",  "Franklin City",    "51067",
+  "Virginia",  "Richmond",         "51760",
+  "Virginia",  "Richmond City",    "51159",
+  "Virginia",  "Roanoke",          "51770",
+  "Virginia",  "Roanoke City",     "51161"
+)
+doubled_dropped <- data_list |>
+  keep(function(d) "Region" %in% names(d)) |>
+  map(function(d) d |>
+        mutate(Region = as.character(Region)) |>
+        semi_join(doubled_county_rows, by = join_by(state_name, county_name, Region)) |>
+        summarise(rows = n(), vehicles = sum(stock))) |>
+  list_rbind(names_to = "year")
+print(doubled_dropped)
+data_list <- data_list |>
+  map(function(d) {
+    if (!"Region" %in% names(d)) return(d)
+    d |>
+      mutate(Region = as.character(Region)) |>
+      anti_join(doubled_county_rows, by = join_by(state_name, county_name, Region))
+  })
 
 data_list <- data_list %>% map(~ .x %>% mutate(
   VehicleClass = case_when(
@@ -127,6 +213,17 @@ data_list <- data_list %>% map(~ .x %>% mutate(
   state_name = if_else(state_name == "Dist. Of Columbia", "District of Columbia", state_name),
   state_name = if_else(state_name == "District Of Columbia", "District of Columbia", state_name)) %>%
   filter(state_name != "(293838699 rows)" & !is.na(state_name)))
+
+# State-years whose files show a coverage break: the state's total stock moves
+# more than 4 points away from the national change between two files, at every
+# age at once (2026-11-23 review). Tennessee's 2014 file, for example, holds 27%
+# fewer vehicles than its 2015 file. Including such a state-year in the
+# national total moves national survival for that year-pair (Tennessee: about
+# +0.6 points at every age in 2014/15) and so every state's rate. They are left
+# out of national survival here and out of the weighted averages in Phase 1b.
+# `year` is the first year of the year-pair.
+coverage_breaks <- read_coverage_breaks() |>
+  mutate(year_pair = paste0(year, year + 1))
 
 processed_data_list <- list()
 for (year in 2014:2024) {
@@ -140,6 +237,10 @@ national_survival_list <- year_pairs %>% setNames(year_pairs) %>% map(calculate_
 national_survival_list_fleetsep <- year_pairs %>% setNames(year_pairs) %>% map(calculate_survival, region = "natl", fleet_sep = T, tech_sep = F)
 state_survival_list <- year_pairs %>% setNames(year_pairs) %>% map(calculate_survival, region = "state", fleet_sep = F, tech_sep = F)
 state_survival_list_fleetsep <- year_pairs %>% setNames(year_pairs) %>% map(calculate_survival, region = "state", fleet_sep = T, tech_sep = F)
+
+# by powertrain (Tech: ICEV_Gasoline / BEV / PHEV / FCEV), all owners
+national_survival_list_tech <- year_pairs %>% setNames(year_pairs) %>% map(calculate_survival, region = "natl", fleet_sep = F, tech_sep = T)
+state_survival_list_tech <- year_pairs %>% setNames(year_pairs) %>% map(calculate_survival, region = "state", fleet_sep = F, tech_sep = T)
 ```
 
 ```{r phase1-save-csvs}
@@ -158,6 +259,12 @@ state_survival_list |> bind_rows(.id = "year_pair") |> ungroup() |>
 
 state_survival_list_fleetsep |> bind_rows(.id = "year_pair") |> ungroup() |>
   write_csv(file.path(surv_data_dir, "pipeline_state_survival_fleetsep_14to25.csv"))
+
+national_survival_list_tech |> bind_rows(.id = "year_pair") |> ungroup() |>
+  write_csv(file.path(surv_data_dir, "pipeline_national_survival_tech_14to25.csv"))
+
+state_survival_list_tech |> bind_rows(.id = "year_pair") |> ungroup() |>
+  write_csv(file.path(surv_data_dir, "pipeline_state_survival_tech_14to25.csv"))
 
 # slim deliverables for Greene (same format as before)
 national_survival_list |> bind_rows(.id = "yearpair") |> ungroup() |>
@@ -215,7 +322,8 @@ Deliberate differences from the workbook (all verified against the Jul 2026 file
 
 - Missing (−99) or implausible (\|survival\| ≥ 2) cells become `NA` instead of the 999 flag. A flagged cell in the target yearpair makes that state × yearpair value `NA` (it then drops out of year-window averages via `na.rm`); a flagged cell that only contaminates a cohort *weight* drops that age term and renormalizes. Currently this only affects DC Pickup 2016/17.
 - Alabama Pickup 2015/16 age-1: the Mar 2026 fix of the old hard-coded cell subtracts the age-2 national survival (`$S$50`) instead of age-1 (`S49`); R computes the intended value.
-- Tennessee's outlier 2014/15 value is excluded from weighted-method averages whenever the window includes 2014 (replicates the workbook's `AVERAGE(AQ:AW)`).
+- Tennessee's outlier 2014/15 value is excluded from weighted-method averages whenever the window includes 2014 (replicates the workbook's `AVERAGE(AQ:AW)`). Since 2026-11-24 this rule covers every state-year in `data/raw/state_year_coverage_breaks.csv` (Tennessee 2014/15; New Mexico 2015/16 and 2016/17; Alaska 2022/23; South Dakota 2022/23 to 2024/25; Mississippi 2023/24 and 2024/25 only with the delivered 2024 file; Rhode Island 2024/25), for rates and age-mix counts alike. The same state-years are left out of national survival in Phase 1, so the national curve, and every state's difference from it, no longer carries their coverage jumps.
+- Window `yrs_no2324` (all year-pairs except 2023/24) was added on 2026-11-24. With the delivered 2024 file, 2023/24 shows about half the usual loss at every age and about half the usual new-vehicle arrivals, and state rates in 2023/24 are about half their usual size, so that year-pair is left out. With a replacement 2024 file (the Velocity-based estimate from 2026-12-01, the second 2024 Q4 file since 2026-12-08) 2023/24 losses are about four-fifths of those in 2024/25; the window is kept because the 2023 year-end file is unchanged. With the repaired class and county data, 2020/21 and 2022/23 are no longer outliers at ages 2–8. **Since 2026-12-09 the reported averages use all year-pairs (`yrs_all`)**, after the year-end 2024 file was verified; the national long-term average in the figures also uses all year-pairs (it left out 2020/21 and 2022/23 before). `yrs_no2324`, `yrs_excl`, `yrs1519` and `yrs1421` remain as comparison windows.
 
 ```{r netimports-compute}
 library(tidyverse)
@@ -346,18 +454,25 @@ net_imports_long |> write_csv(file.path(surv_data_dir, "net_imports_long.csv"))
 ```{r netimports-summaries}
 # Averaging windows (start-year labels: 2014 = yearpair 2014/15)
 year_sets <- list(
-  yrs1519  = 2015:2019,                      # current qmd / Sankey default
+  yrs1519  = 2015:2019,                      # pre-2020 comparison window (the legacy simple-method Sankeys use it)
   yrs1421  = 2014:2021,                      # workbook window
   yrs_excl = setdiff(2014:2024, c(2020, 2022)),  # excludes COVID-era yearpairs
-  yrs_all  = 2014:2024
+  yrs_all  = 2014:2024,
+  yrs_no2324 = setdiff(2014:2024, 2023)       # comparison window without 2023/24 (the production window is yrs_all since 2026-12-09)
 )
 
 year_set_labels <- c(
   yrs1519  = "2015/16–2019/20",
   yrs1421  = "2014/15–2021/22",
   yrs_excl = "2014/15–2024/25 excl. 20/21 & 22/23",
-  yrs_all  = "2014/15–2024/25 (all)"
+  yrs_all  = "2014/15–2024/25 (all)",
+  yrs_no2324 = "2014/15–2024/25 excl. 23/24"
 )
+
+# state-years with coverage breaks (see phase1-load-and-compute): left out of
+# national survival there, and out of every weighted-method average below
+coverage_breaks <- read_coverage_breaks() |>
+  transmute(statename = state_name, year = as.integer(year), reason)
 
 method_labels <- c(
   simple = "simple (unweighted, ages 1-7)",
@@ -376,9 +491,10 @@ vehstock_by_year <- read_csv(file.path(surv_data_dir, "state_vehtype_stock_by_ye
 # Each state's age 2-8 survivors in year t+1 minus what national survival
 # would leave from its own year-t stock, age by age:
 #   count = sum_a (n_t1[s,a] - S_nat[a] * n_t[s,a]) = sum_a n_t[s,a] * d[s,a]
-# National survival is the pooled ratio of the 51 states, so these counts sum
-# to exactly zero nationally in every yearpair: gross imports equal gross
-# exports with nothing rescaled. value_stock (rate x stock) instead weights
+# National survival is the pooled ratio of the 51 states (less the coverage
+# breaks of that yearpair), so these counts sum to exactly zero over the
+# states it pools, in every yearpair: gross imports equal gross exports with
+# nothing rescaled. value_stock (rate x stock) instead weights
 # every state's d[s,a] by one synthetic national age mix, which leaves a
 # 104-132% import/export gap. The national-survival-weighted rate (value)
 # stays the age-standardized rate for comparing states (labels, maps).
@@ -399,7 +515,9 @@ agemix_counts <- age_counts |>
   summarise(count_agemix = sum(n_t1 - S_nat * n_t),
             .by = c(VehicleClass, statename, year))
 
-agemix_net <- agemix_counts |> summarise(net = sum(count_agemix), .by = c(VehicleClass, year))
+agemix_net <- agemix_counts |>
+  anti_join(coverage_breaks, by = join_by(statename, year)) |>
+  summarise(net = sum(count_agemix), .by = c(VehicleClass, year))
 stopifnot(max(abs(agemix_net$net)) < 1e-3)
 
 agemix_counts |> write_csv(file.path(surv_data_dir, "net_imports_agemix_counts.csv"))
@@ -411,16 +529,18 @@ net_imports_long_stock <- net_imports_long |>
 
 summarize_net_imports <- function(long_df, years, set_name) {
   long_df |>
-    filter(year %in% years,
-           # workbook excludes Tennessee's outlier first yearpair from the
-           # weighted Average/Std.Dev (AVERAGE(AQ:AW)); simple Mean keeps it
-           !(method != "simple" & statename == "Tennessee" & year == 2014)) |>
+    filter(year %in% years) |>
+    # coverage breaks leave the weighted Average/Std.Dev (the workbook did this
+    # for Tennessee 2014/15 only, AVERAGE(AQ:AW)); the simple Mean keeps them
+    left_join(coverage_breaks |> transmute(statename, year, is_break = TRUE),
+              by = join_by(statename, year)) |>
+    filter(method == "simple" | is.na(is_break)) |>
     summarise(Average       = mean(value, na.rm = TRUE),
               Std_Dev       = sd_pop(value),
               Average_stock = mean(value_stock, na.rm = TRUE),
               Std_Dev_stock = sd_pop(value_stock),
-              # TN 2014/15 is dropped above for the counts too, so windows
-              # containing it don't balance exactly
+              # breaks are dropped above for the counts too, so windows
+              # containing one don't balance exactly
               Average_agemix = mean(count_agemix, na.rm = TRUE),
               n_years       = sum(!is.na(value)),
               .by = c(method, VehicleClass, statename)) |>
@@ -566,8 +686,8 @@ calculate_cumulative_survival <- function(survival) {
 }
 
 compute_national_aggregate <- function(df) {
+  # all year-pairs since 2026-12-09 (before: without 2020/21 and 2022/23)
   df |>
-    filter(year_pair != "20202021", year_pair != "20222023") |>
     group_by(regtype, Age1, VehicleClass) |>
     summarize(CY2 = sum(CY2, na.rm = TRUE), CY1 = sum(CY1, na.rm = TRUE), .groups = "drop") |>
     mutate(survival = CY2 / CY1) |>
@@ -590,25 +710,25 @@ vehstock_by_year <- read_csv(file.path(surv_data_dir, "state_vehtype_stock_by_ye
 # year pair metadata
 year_pair_levels <- national_surv |> distinct(year_pair) |> pull(year_pair) |> sort()
 
-# national aggregates (excluding 20-21 and 22-23)
+# national aggregates (all year-pairs)
 national_aggregate_allyears <- compute_national_aggregate(national_surv)
 national_aggregate_allyears_fleetsep <- compute_national_aggregate(national_surv_fleetsep)
 
 # cumulative versions (split by year_pair for compatibility with downstream code)
 cumulative_state_survival_list <- state_surv |> group_split(year_pair) |>
-  setNames(map_chr(group_split(state_surv, year_pair), ~ unique(.x$year_pair))) |>
+  setNames(map_chr(group_split(state_surv, year_pair), ~ as.character(unique(.x$year_pair)))) |>
   map(calculate_cumulative_survival)
 
 cumulative_state_survival_list_fleetsep <- state_surv_fleetsep |> group_split(year_pair) |>
-  setNames(map_chr(group_split(state_surv_fleetsep, year_pair), ~ unique(.x$year_pair))) |>
+  setNames(map_chr(group_split(state_surv_fleetsep, year_pair), ~ as.character(unique(.x$year_pair)))) |>
   map(calculate_cumulative_survival)
 
 cumulative_national_survival_list <- national_surv |> group_split(year_pair) |>
-  setNames(map_chr(group_split(national_surv, year_pair), ~ unique(.x$year_pair))) |>
+  setNames(map_chr(group_split(national_surv, year_pair), ~ as.character(unique(.x$year_pair)))) |>
   map(calculate_cumulative_survival)
 
 cumulative_national_survival_list_fleetsep <- national_surv_fleetsep |> group_split(year_pair) |>
-  setNames(map_chr(group_split(national_surv_fleetsep, year_pair), ~ unique(.x$year_pair))) |>
+  setNames(map_chr(group_split(national_surv_fleetsep, year_pair), ~ as.character(unique(.x$year_pair)))) |>
   map(calculate_cumulative_survival)
 
 # pre-bound dataframes for state-by-state plotting
@@ -620,7 +740,7 @@ state_ann_all_fleetsep <- state_surv_fleetsep |> filter(Age1 >= 1)
 # helper to split a dataframe into a named list by year_pair
 split_by_year_pair <- function(df) {
   df |> group_split(year_pair) |>
-    setNames(map_chr(group_split(df, year_pair), ~ unique(.x$year_pair)))
+    setNames(map_chr(group_split(df, year_pair), ~ as.character(unique(.x$year_pair))))
 }
 
 # expose as named lists for sections that iterate by year_pair
@@ -687,7 +807,7 @@ ggsave("ann_surv_1425_fleetsep.png", width = 10, height = 8)
   scale_y_continuous(limits = c(0,1.5)) +
   labs(y = "Cumulative survival rate",
        title = "Empirical U.S. LDV survival curves for 2014-2025",
-       subtitle = "Dashes: national average (excluding 20-21 and 22-23)",
+       subtitle = "Dashes: national average (all year-pairs)",
        x = "Age in year 1")) /
   (cumulative_national_survival_list_fleetsep |>
   bind_rows(.id = "year_pair") |>
@@ -718,10 +838,10 @@ normal_pairs   <- setdiff(year_pair_levels, outlier_pairs)
 n_normal       <- length(normal_pairs)
 normal_colors  <- scales::viridis_pal(option = "turbo")(n_normal) |> setNames(normal_pairs)
 outlier_colors <- c("20202021" = "black", "20222023" = "grey40")
-all_colors     <- c(normal_colors, outlier_colors)[year_pair_levels]
+all_colors     <- c(normal_colors, outlier_colors)[as.character(year_pair_levels)]   # by name: year_pair is numeric when read from the CSV
 normal_linetypes  <- rep("solid", n_normal) |> setNames(normal_pairs)
 outlier_linetypes <- c("20202021" = "dashed", "20222023" = "dotted")
-all_linetypes     <- c(normal_linetypes, outlier_linetypes)[year_pair_levels]
+all_linetypes     <- c(normal_linetypes, outlier_linetypes)[as.character(year_pair_levels)]
 
 out_dir <- "."
 
@@ -868,7 +988,7 @@ for (vc in c("Car", "SUV", "Pickup")) {
     labs(
       y = "Cumulative net survival rate",
       x = "Vehicle age",
-      title = paste0("Cumulative net survival rates for ", vc, "s by state (colored) and national long-term average (excl 20-21 and 22-23) (black dashes)"),
+      title = paste0("Cumulative net survival rates for ", vc, "s by state (colored) and national long-term average (all year-pairs) (black dashes)"),
       subtitle = "",
       caption = "Source: Derived from Experian registration data, by Arthur Yip, NLR"
     ) +
@@ -1116,7 +1236,7 @@ for (vc in c("Car", "SUV", "Pickup")) {
     labs(
       y = "Annual conditional survival rate",
       x = "Vehicle age",
-      title = paste0("Annual conditional survival rates for ", vc, "s by state (colored) and national long-term average (excl 20-21 and 22-23) (black dashes)"),
+      title = paste0("Annual conditional survival rates for ", vc, "s by state (colored) and national long-term average (all year-pairs) (black dashes)"),
       subtitle = "",
       caption = "Source: Derived from Experian registration data, by Arthur Yip, NLR"
     ) +
@@ -1779,20 +1899,31 @@ One Sankey per vehicle class × averaging window from `net_imports_summary` (Pha
 - **Vehicle counts and ribbon widths: age-mix accounting** (`Average_agemix`). Each state's age 2-8 survivors minus what national survival would leave from its own stock, age by age. These balance exactly nationally in every yearpair, so gross imports equal gross exports without any rescaling.
 - **% labels: the `old` (national-survival weights) rate** (`Average`). This is the production method per Greene's validation (see Phase 1b): an age-standardized rate, comparable across states regardless of fleet age.
 
-Tennessee's outlier 2014/15 is left out of its averages for counts and rates alike, so windows containing 2014/15 fall short of exact balance by that amount. The legacy Sankeys keep the simple-method rate × stock counts.
+State-years with coverage breaks (`data/raw/state_year_coverage_breaks.csv`, e.g. Tennessee 2014/15, Alaska 2022/23) are left out of their state's averages for counts and rates alike, so windows containing one fall short of exact balance by that amount; the caption names them. The legacy Sankeys keep the simple-method rate × stock counts.
 
 ```{r sankey-net-flows}
 library(networkD3)
 
 out_dir_sankey <- "est net flows"
 dir.create(out_dir_sankey, showWarnings = FALSE)
+# the Sankey PNGs are also copied to docs/figures/sankey/ldv
+sankey_copy_dir <- file.path("docs", "figures", "sankey", "ldv")
+dir.create(sankey_copy_dir, recursive = TRUE, showWarnings = FALSE)
 
 year_set_labels <- c(
   yrs1519  = "2015/16–2019/20",
   yrs1421  = "2014/15–2021/22",
   yrs_excl = "2014/15–2024/25 excl. 20/21 & 22/23",
-  yrs_all  = "2014/15–2024/25 (all)"
+  yrs_all  = "2014/15–2024/25 (all)",
+  yrs_no2324 = "2014/15–2024/25 excl. 23/24"
 )
+# same windows as netimports-summaries (start-year labels), for the captions
+sankey_window_years <- list(
+  yrs1519 = 2015:2019, yrs1421 = 2014:2021, yrs_excl = setdiff(2014:2024, c(2020, 2022)),
+  yrs_all = 2014:2024, yrs_no2324 = setdiff(2014:2024, 2023)
+)
+sankey_breaks <- read_coverage_breaks() |>
+  transmute(statename = state_name, year = as.integer(year))
 method_labels <- c(
   simple = "simple unweighted mean, ages 1-7",
   old    = "old method: national-survival weights",
@@ -1905,6 +2036,7 @@ save_sankey <- function(s, stem) {
   png_file  <- file.path(out_dir_sankey, paste0(stem, ".png"))
   htmlwidgets::saveWidget(s, file = html_file, selfcontained = TRUE)
   webshot2::webshot(html_file, file = png_file, vwidth = 920, vheight = 1040, delay = 1)
+  file.copy(png_file, sankey_copy_dir, overwrite = TRUE)
   invisible(png_file)
 }
 
@@ -1936,9 +2068,14 @@ for (m in c("old")) {
         filter(!is.na(Average_agemix)) |>
         select(STNAME = statename, flow = Average_agemix, rate = Average)
 
-      # TN's outlier 2014/15 is dropped from its averages (counts included),
-      # which is the only thing keeping such windows from exact balance
-      tn_dropped <- with(win, n_years[statename == "Tennessee"] < max(n_years))
+      # coverage breaks are dropped from their state's averages (counts
+      # included), which is what keeps such windows from exact balance
+      breaks_in_window <- sankey_breaks |> filter(year %in% sankey_window_years[[ys]])
+      breaks_note <- if (nrow(breaks_in_window) > 0)
+        paste0("Left out of their state's average (coverage breaks in the data files): ",
+               paste0(breaks_in_window$statename, " ", breaks_in_window$year, "/",
+                      (breaks_in_window$year + 1) %% 100, collapse = ", "),
+               "; these alone keep imports from equalling exports.")
 
       s <- make_sankey(
         df,
@@ -1948,8 +2085,7 @@ for (m in c("old")) {
         label_note = paste0("Labels: vehicles/yr, each state's survivors counted age by age ",
                             "against national survival; % = net import rate with ",
                             "national-survival weights, of the state's own age 2-8 stock per year."),
-        extra_note = if (tn_dropped)
-          "Tennessee's outlier 2014/15 is left out of its average, which alone keeps imports below 100%.")
+        extra_note = breaks_note)
       save_sankey(s, paste0("sankey_net_flow_", str_to_lower(vc), "_", m, "_", ys))
       message("Saved Sankey: ", vc, " / ", m, " / ", ys)
     }

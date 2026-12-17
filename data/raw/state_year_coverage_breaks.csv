@@ -1,0 +1,11 @@
+state_name,year,reason,only_with_2024_file
+Tennessee,2014,"2014 file holds 27% fewer Tennessee vehicles than 2015, at every age, almost all individually registered",
+New Mexico,2015,2016 file dips about 5% (owner type also swapped in that file only); rates -5% then +7%,
+New Mexico,2016,2016 file dips about 5% and recovers in 2017,
+Alaska,2022,"2023 file holds 18% more Alaska vehicles at every age, both owner types; rates +20 to +22%",
+South Dakota,2022,2023 file -4% relative to national; rates swing between -3% and +7% from 2021/22 to 2024/25,
+South Dakota,2023,2024 file +6% relative to national,
+South Dakota,2024,2025 file -5% relative to national,
+Mississippi,2023,2024 file -4% relative to national and recovers in 2025; rates -1.5% then +7.8%; not present when the Velocity-based 2024 file is used,delivered
+Mississippi,2024,2024 file dip recovers in 2025; not present when the Velocity-based 2024 file is used,delivered
+Rhode Island,2024,"2025 file -10% relative to national, individual registrations; rates -11 to -14%",
