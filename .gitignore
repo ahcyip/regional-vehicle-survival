@@ -33,13 +33,33 @@ renv/staging/
 /plots_by_pair_class_old/
 *state by state/
 /national_state_ann_surv_byclass_files/
+# ...but keep reference figures that are not pipeline outputs
+!/docs/reference/*.png
+!/docs/reference/*.PNG
 
 # --- Large binaries / bundles ---
 *.zip
 netimports_cached.csv
+Rplots.pdf
+
+# --- Python cache ---
+__pycache__/
 
 # --- OS / editor noise ---
 .DS_Store
 Thumbs.db
 desktop.ini
+# Office lock/temp files (open documents)
+~$*
 .vscode/
+
+# --- Internal material: local only, never commit ---
+/docs/
+
+# --- Data builds and checks (analysis/): scripts and notes are tracked; working data, logs and outputs are not ---
+/analysis/**
+!/analysis/**/
+!/analysis/**/*.R
+!/analysis/**/*.py
+!/analysis/**/*.qmd
+!/analysis/**/*.md
