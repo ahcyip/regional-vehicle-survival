@@ -1,0 +1,1493 @@
+---
+title: "Survival by model-year cohort"
+author: "arthur yip"
+format:
+  html:
+    embed-resources: true
+    toc: true
+    toc-depth: 3
+execute:
+  warning: false
+  message: false
+---
+
+```{r setup}
+library(tidyverse)
+library(patchwork)
+
+out_dir <- here::here("docs", "figures", "cohort")
+dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+
+# CONFIGURE: local folder with the Experian interim CSVs (read-only, licensed)
+exp_dir    <- "c:/users/ayip/OneDrive - NREL (1)/from eagle/experian/"
+cache_file <- file.path(out_dir, "cache_national_cohort_counts_raw.csv")
+# the 2014-2022 files as they stood before the class repair (kept beside the repaired
+# files as exp_<year>_stock_interim_before_classfix.csv); used only in section 4
+cache_orig <- file.path(out_dir, "cache_national_cohort_counts_original_classes.csv")
+panel_file <- Sys.getenv("COHORT_PANEL_FILE",
+                         here::here("analysis", "viod", "mm_panel", "national_mm_panel.csv"))
+
+min_n  <- 2000   # cohorts smaller than this are not screened or plotted (as in ev_survival.qmd)
+my_min <- 1990   # oldest model year followed
+
+theme_co <- theme_minimal(base_size = 11) +
+  theme(panel.grid.minor = element_blank(), legend.position = "top",
+        plot.title.position = "plot", plot.caption.position = "plot",
+        plot.caption = element_text(hjust = 0, color = "#555555"))
+tech_cols  <- c(BEV = "#1baf7a", PHEV = "#2a78d6", HEV = "#eda100", ICE = "#555555", `BEV+PHEV` = "#7b2d8e")
+class_cols <- c(`All vehicles` = "#222222", `All LDV` = "#8a8a8a", Car = "#2a78d6", SUV = "#1baf7a", Pickup = "#eda100")
+pct <- \(x, acc = 0.1) scales::percent(x, accuracy = acc)
+save_png <- function(p, name, w = 10, h = 6) {
+  ggsave(file.path(out_dir, name), p, width = w, height = h, dpi = 150, bg = "white")
+  p
+}
+```
+
+**Question.** The existing analysis (`survival.qmd`, `ev_survival.qmd`) builds one survival curve by pooling year pairs: annual survival at age *a* is the count in year *t*+1 divided by the count in year *t*, summed over every cohort that is age *a* in some pair, and these rates are chained over age. That curve mixes vintages. Its old ages come from model years of the 1990s and 2000s and its young ages from recent model years. This report follows each model year on its own through the snapshots, so each vintage has its own curve, and vintages can be compared at the same age.
+
+**Data.** Experian vehicles-in-operation counts, summed to national totals by model year. Two sources are used: the class × powertrain interim files at year-end 2014 to 2025 (12 snapshots; vehicle class as in `survival.qmd`: car, SUV, pickup, with class 2b and "exclude" outside the light-duty classes), and a national make/model panel built from the raw files (15 snapshots, year-end 2014 to mid-2026). The rows are counts, not individual vehicles, so only the net change in a cohort's national count is visible: scrappage and export, minus any vehicles that come back or are imported.
+
+# Findings
+
+**Re-run 2026-12-11.** Every table and figure below was re-made on that date from the files as they now stand: year-end 2024 is the file built from the second 2024 Q4 file (as in `survival.qmd`), the renamed-model class repair of 2026-12-02 and 12-07 is in, and since 2026-12-11 each make, model and model year carries one powertrain in every file. The bullets below were written on 2026-11-23 and have not all been re-derived. Known to be superseded:
+
+- *Calendar years.* With the second 2024 Q4 file, pooled annual survival at ages 9 to 14 is 96.6% in 2023/24 and 95.8% in 2024/25 (was 98.0% and 94.6%), against 94.5 to 95.5% in the earlier pairs; at ages 15 to 21 it is 93.7% and 92.0% (was 96.1% and 89.8%). The statements "about half of trend" and "about a third above trend" described the delivered 2024 file.
+- *Class.* Five-year survival from age 8 to 13 is now 77.9 to 80.3% for cars, 82.5 to 84.8% for SUVs and 90.8 to 92.4% for pickups, depending on model year.
+- *Powertrain labels in the class × powertrain files.* The label changes listed under "File changes" (battery-electric in 2020/21, plug-in hybrid in 2015/16 and 2020/21) have been repaired in the files. No plug-in hybrid step is screened now (24 before), and 8 battery-electric steps are (10 before). Observed plug-in hybrid cohorts of model years 2013 and 2014 have 93 to 94% of their age-1 count left at age 5 (the files as first built gave 153 to 160%). Plug-in hybrid counts of model years 2012 to 2015 in the 2014 and 2015 files include an estimate for the Prius Plug-in and C-Max Energi.
+
+Sections 2 to 9 use the class × powertrain files (year-end 2014 to 2025, doubled counties removed, vehicle classes repaired in the 2014 to 2022 files). Section 10 uses the national make/model panel (15 snapshots to mid-2026). "Observed" means a ratio of two counts. "Bridged" and "partly modelled" are explained in section 1. "All vehicles" is every vehicle in the files whatever its class; cars, SUVs and pickups are the class-based strata of `survival.qmd`.
+
+**All vehicles**
+
+- Cohorts seen from new (model years 2013 to 2023) follow the pooled year-pair curve closely. At year-end 2025 model year 2013 had 78.6% of its age-1 count left at age 12 (pooled curve 78.9%), model year 2016 had 87.1% at age 9 (88.1%) and model year 2019 had 93.5% at age 6 (93.9%). Each of these cohorts is within about 1% of the pooled curve, and within 2% in each class.
+- Older cohorts, followed from the age they had in 2014, depart more. Model years 2001 to 2012 kept 1 to 8% more of their 2014 count by 2025 than the pooled curve gives over the same ages (model year 2004, ages 10 to 21: 44.9% against 41.6%). Model years 1990 to 2000 kept 1 to 10% less.
+- Survival over the same five ages differs between model years by 1.0 point at ages 1 to 6 (93.1 to 94.1%), 1.7 points at ages 5 to 10 (88.4 to 90.1%), 3.9 points at ages 8 to 13 (81.2 to 85.1%) and 6.7 points at ages 13 to 18 (63.4 to 70.1%).
+- Most of that spread follows the calendar, not the vintage. In the age-period-cohort model, calendar-year terms remove 85% of the variation left after age and a linear drift; model-year terms remove 13%.
+- Three calendar years stand out, in every age band: the annual loss rate was about half of trend in 2023/24, about a third above trend in 2024/25, and 28% above trend in 2021/22. Every other year is within about 15% of trend for vehicles aged 9 and over. At ages 2 to 8, where only 1 to 2% leave in a year, the ratios swing more (a third below trend in 2016/17, nearly half above in 2017/18). For vehicles aged 9 to 14, pooled annual survival is between 94.5 and 95.5% in each of the nine pairs from 2014/15 to 2022/23, then 98.0% in 2023/24 and 94.6% in 2024/25.
+- In the make/model panel the low loss of 2023/24 appears in both halves of 2024, and the high loss of 2024/25 does not continue: for vehicles aged 2 to 8, annualised survival of gasoline vehicles is 99.3% and 99.0% in the two halves of 2024, 97.6% over 2024/25, and 99.0% and 98.8% in the first two quarters of 2026.
+- With the single-year departures taken out, what is left is a drift. At ages 10 and over each later model year kept more: survival from age 13 to 18 rises from 63.4% (model year 2001, in 2014 to 2019) to 70.1% (model year 2007, in 2020 to 2025). At ages under 10 the drift is small and goes the other way (age 3 to 8: 93.6% for model year 2011, 91.6% for model year 2017). These data cannot say whether the drift belongs to the vintages or to the years.
+- Beyond the drift, model years 2004 to 2011 have loss rates 14 to 22% below a straight line through all model years, and model years 1997 to 1999 and 2017 to 2018 are 4 to 10% above it. The pattern is smooth. No single model year stands apart from its neighbours, including the small 2009 cohort.
+- Survival from age 1 to age 10 is 84 to 89% across model years 2004 to 2015 (observed for 2013 to 2015, partly modelled before). To age 15 it is 66 to 69% (model years 1999 to 2010), to age 20 it is 38 to 45% (1994 to 2005), and to age 25 it is 20 to 23% (1990 to 2000), all partly modelled.
+
+**Vehicle class**
+
+- Class matters far more than vintage. From age 8 to 13 cars keep 78 to 82% depending on model year, SUVs 83 to 86% and pickups 91 to 93%. From age 13 to 18: cars 54 to 65%, SUVs 61 to 68%, pickups 81 to 84%.
+- Survival from age 1 to age 15 (partly modelled, model years 1999 to 2010) is 57 to 62% for cars, 67 to 71% for SUVs and 88 to 91% for pickups.
+- The calendar years that stand out are the same in every class. Across ages 2 to 21, loss rates in 2021/22 were 26 to 31% above trend for cars, SUVs and pickups, 51 to 52% below trend in 2023/24 and 29 to 32% above in 2024/25.
+- Pickup counts rise slightly at ages 2 to 7 in most years (27 cohort steps, each by 2% or less), so pickup "survival" to age 10 comes out at 95 to 102%. Something other than survival is adding pickups to these cohorts, and the pickup curves are too high by an unknown amount. The same shows for the Ford F-150 in the make/model panel.
+
+**Electric vehicles** (make/model panel, one powertrain per model; "gasoline" here excludes hybrids)
+
+- Later battery-electric model years keep more of their fleet at the same age than the early ones. At age 5, model years 2013 to 2017 have 76 to 89% of their age-1 count left and model years 2018 to 2020 have 93 to 94%. Gasoline vehicles of the same model years have 95 to 96%. At age 7: 73 to 86% for model years 2013 to 2017, 91.4% for model year 2018, and 91 to 92% for gasoline.
+- The difference arises early in life. Over ages 1 to 4, battery-electric model years 2013 to 2017 lost 6 to 20 points more than gasoline vehicles of the same model year over the same calendar years; model years 2018 to 2021 lost 1 to 2 points more. Over ages 5 to 8, model years 2011 to 2017 are within 4 points of gasoline.
+- It is a difference between models more than between years of build. The Tesla Model S keeps 95 to 96% at age 5 and 91 to 94% at age 7 in every model year from 2013 on, with no trend. The Nissan Leaf keeps 62 to 79% at age 5 for model years 2013 to 2017 and 88 to 92% for model years 2018 to 2020. The Tesla Model 3 keeps 93 to 95% at age 5 (model years 2018 to 2020) and the Chevrolet Bolt 87 to 92% (2017 to 2020).
+- The early losses are concentrated in one or two years per cohort, at ages 2 to 4. Between year-end 2017 and 2018, counts of model years 2013 to 2015 fell 12 to 22% for the Leaf, 15 to 30% for the Fiat 500e, 25% for the Ford Focus Electric and 29% for the Mercedes B-Class, against 1% for the Model S. The year after, the same happened to model year 2016 (Leaf, e-Golf, 500e and Spark EV each down 12 to 16%). The counts do not say where those vehicles went. The pattern (short-range models, the ages at which leases end, no later return) fits vehicles leaving United States registration, for example by export, but that is an inference.
+- Within a class, recent battery-electric vehicles do as well as gasoline or better (class × powertrain files): battery-electric cars of model year 2018 have 92.8% left at age 5 and 89.8% at age 7, against 91.2% and 86.7% for gasoline cars; battery-electric SUVs have 95.2% and 92.6% against 95.8% and 92.7%.
+- Hybrids of model years 2015 to 2021 keep 94 to 97% over ages 1 to 4, 0 to 2 points below gasoline, and are within about 1 point of gasoline over ages 5 to 8. The Toyota Prius of model years 2015 to 2018 keeps 92 to 93% at age 7, as much as the gasoline RAV4 and more than the gasoline Camry (88 to 89%).
+- Plug-in hybrids of model years 2015 to 2021 keep 92 to 97% over ages 1 to 4 (0 to 4 points below gasoline) and 87 to 91% at age 7 (gasoline 91 to 92%). The Chevrolet Volt keeps 93 to 95% at age 5 and 88 to 90% at age 7. Plug-in hybrid model years 2012 to 2014 cannot be followed even in the panel: their counts rise 52 to 70% in 2015/16.
+
+**File changes found by the screening** (section 4)
+
+- The doubled counties in the 2023 to 2025 files raise pooled age 2 to 8 survival of light-duty vehicles for 2022/23 from 98.1% to 99.4%. Removed throughout.
+- The 2021 and 2022 interim files as first built left 6.9 and 7.3 million vehicles without a vehicle class (about a fifth of model years 1990 to 1998, 4% of 1999 to 2003, 1.6 to 2.0% of 2004 to 2008, 0.5 to 1.4% of 2009 to 2018), and the 2014 to 2016 files 1.7 to 2.3 million. In those files pickups of model years 1990 to 1998 fall 31 to 47% in 2020/21 and rise 24 to 54% in 2022/23. The 2014 to 2022 files have been repaired from the raw data and put on the class definitions of the 2023 to 2025 files. The same pickups now fall 8 to 9% in 2020/21 and 7 to 8% in 2022/23, and no class-based cohort step is screened. This report and `survival.qmd` use the repaired files.
+- Battery-electric as labelled in each file: model years 2014 to 2017 fall 7 to 13% in 2020/21, and most or all of the same number of vehicles appears under plug-in hybrid. With one powertrain per make/model the drop is gone.
+- Plug-in hybrid as labelled: model years 2012 to 2014 gain 14,000 to 23,000 vehicles each in 2015/16 while hybrids of the same years lose 12,000 to 21,000. Model years 2011 and 2012 lose 13,000 to 16,000 each in 2020/21 while hybrids gain 12,000 to 28,000. Model years 2010 and older almost vanish in 2020/21.
+- In the panel, with the powertrain as labelled, 24 cohort steps of the battery-electric, plug-in and hybrid strata are screened. With one powertrain per make/model, 12 are, and 5 of those are the battery-electric steps of 2017/18 and 2018/19 that the model counts show to be real changes in the count.
+
+# 1. Method
+
+**Cohort and age.** A cohort is a model year (MY) within a stratum (all vehicles; class; powertrain; class × powertrain; in section 10 also make/model × powertrain). Age is snapshot year minus model year, as in `survival.qmd`, measured in continuous time: a year-end snapshot of year *Y* is at time *Y* + 1.00, and age = time − 1 − MY. Mid-year or quarterly snapshots then fall at fractional ages, and every rate is annualised: for two counts *N*~0~ and *N*~1~ a time Δ*t* apart, annual survival is (*N*~1~/*N*~0~)^1/Δ*t*^ and the annual loss rate is *h* = −ln(*N*~1~/*N*~0~)/Δ*t*.
+
+**Base for "survival from new".** A model year is still being sold at ages −1 and 0, so its count rises before it falls. The base used here is the count at age 1 (the year-end after the model year). Section 3 shows that this is the peak count for almost every cohort and stratum, and how results change with the peak or the age-2 count as base.
+
+**Truncation and censoring.** Model years 2013 and later are seen at age 1, so their curve is observed from the base (MY 2013 to age 12 at most). Older model years are first seen in the 2014 snapshot at age 2014 − MY. For them only *conditional* survival from that first age is observed. Section 8 attaches these conditional segments to a reference curve to get a "survival from new" estimate, and marks that part as modelled. Recent model years stop at their age in 2025; nothing is extrapolated.
+
+**Screening for file changes.** A change in the Experian file between vintages (coverage, class coding, powertrain coding) shows up as a jump in a cohort's count. Each cohort step from age 1 on (after the base count) with at least `r scales::comma(min_n)` vehicles is tested:
+
+- *rise*: the count goes up. All rises are tabulated. Rises above 2% a year are treated as file changes; smaller ones are left as observed (they are common for young pickups, see section 4).
+- *against neighbours* (the two fleet totals only, "All vehicles" and "All LDV"): the annual loss rate differs from the median of the four neighbouring model years in the same snapshot pair by more than 3 points.
+- *against the fleet* (every other stratum): the stratum's loss rate is compared with the fleet total of its family (all vehicles for powertrains, all light-duty for classes) for the same model year and pair. The step is screened if that gap is more than 4 points away from the cohort's own usual gap (median over its three steps before and after), both when the gap is measured as a difference and when it is measured as a ratio. This asks whether the stratum moved differently from the whole fleet in one pair only, which is what a relabelling does.
+- the cohort vanishes.
+
+Thresholds are widened for small cohorts (4 standard errors of a Poisson count) and for sub-annual steps.
+
+**Treatment of screened steps.** Cohort curves are shown in two versions. *As observed* uses the counts as they are. *Bridged* replaces each screened step with an expected loss: for a fleet total, the median of unscreened neighbouring model years in the same pair (or the pooled rate at that age); for other strata, the fleet's loss rate for that model year and pair adjusted by the cohort's usual gap to the fleet. The *as observed* version treats every jump as real loss or gain; the *bridged* version treats every screened jump as a file change. Where the cause of a jump is not known, the truth lies between the two. Bridged values are modelled, not measured, and are marked in every figure and table.
+
+**Two families of strata.** The fleet total and the powertrain strata are built *class-free*, from every vehicle in the file whatever its class ("All vehicles"; this adds class 2b and the excluded types, about 7% of the count). The class-based strata (cars, SUVs, pickups, their sum "All LDV", and class × powertrain) use the vehicle class in the interim files. The 2014 to 2022 files were repaired before this report was run (section 4). As first built they left 6.9 and 7.3 million vehicles without a class in 2021 and 2022 and 1.7 to 2.3 million in 2014 to 2016, and they classed some models differently from the 2023 to 2025 files. The repaired files give every snapshot the class definitions of the 2023 to 2025 files, so the class-based strata use all twelve snapshots, like the class-free ones. An earlier version of this report skipped the 2021 and 2022 snapshots for the class-based strata.
+
+**Age, period and cohort.** A cohort's loss at a given age happens in one calendar year, so vintage, age and calendar year are tied together: calendar year = model year + age. Any two fix the third. Comparing vintages at the same age compares different calendar years; comparing them in the same calendar year compares different ages. No method can separate a steady drift across vintages from a steady drift across calendar years without an outside assumption. Section 7 does three things within that limit: it fits a model with age, period and cohort terms and reports only the parts that are identified (departures of single calendar years and single model years from a straight-line trend); it re-computes the vintage comparison with those calendar-year departures taken out; and for powertrains it compares each cohort with the gasoline cohort of the same model year over the same ages and the same calendar years, which removes whatever hit all vehicles alike.
+
+# 2. Data and checks
+
+```{r build-cache}
+# 13 counties are doubled in the 2023-2025 files (a lookup mapped each to two
+# county codes); these rows are the wrong half of each pair.
+dup_counties <- tribble(
+  ~state_name, ~county_name, ~Region,
+  "Maryland", "Baltimore", "24510",
+  "Maryland", "Baltimore City", "24005",
+  "Missouri", "Saint Louis", "29510",
+  "Missouri", "Saint Louis City", "29189",
+  "Virginia", "Bedford", "51515",
+  "Virginia", "Fairfax", "51600",
+  "Virginia", "Fairfax City", "51059",
+  "Virginia", "Franklin", "51620",
+  "Virginia", "Franklin City", "51067",
+  "Virginia", "Richmond", "51760",
+  "Virginia", "Richmond City", "51159",
+  "Virginia", "Roanoke", "51770",
+  "Virginia", "Roanoke City", "51161"
+) |> mutate(dup_row = TRUE)
+
+read_year <- function(year, suffix = "") {
+  # year-end 2024 is the file built from the second 2024 Q4 file, as in survival.qmd (snapshot_2024 = "alt_file")
+  if (year == 2024 && suffix == "") suffix <- "_alt_file"
+  d <- read_csv(paste0(exp_dir, "exp_", year, "_stock_interim", suffix, ".csv"),
+                col_types = cols(.default = col_character(), stock = col_double(),
+                                 vehicle_model_year = col_integer()),
+                na = c("", "NA"))
+  if (!"Region" %in% names(d)) d <- rename(d, Region = FIPS_5)
+  d <- d |>
+    filter(!str_detect(coalesce(state_name, ""), "rows\\)")) |>   # junk footer row in 2025
+    left_join(dup_counties, by = join_by(state_name, county_name, Region)) |>
+    mutate(dup_row = coalesce(dup_row, FALSE) & year >= 2023)
+  st <- d |>
+    filter(state_name %in% c("Virginia", "Maryland", "Missouri")) |>
+    summarise(unfixed = sum(stock, na.rm = TRUE), fixed = sum(stock[!dup_row], na.rm = TRUE),
+              .by = state_name) |>
+    mutate(year = year)
+  nat <- d |>
+    summarise(stock = sum(stock, na.rm = TRUE),
+              .by = c(dup_row, regtype, yip_tempo_class, Tech, tempo_fuel_type_with_range,
+                      vehicle_model_year)) |>
+    mutate(year = year, .before = 1)
+  list(nat = nat, st = st)
+}
+
+# Reading the 12 interim files takes a few minutes; the national table is cached.
+if (!file.exists(cache_file)) {
+  res <- map(2014:2025, read_year)
+  map(res, "nat") |> list_rbind() |> write_csv(cache_file)
+  map(res, "st") |> list_rbind() |> write_csv(file.path(out_dir, "check_dup_county_states.csv"))
+}
+if (!file.exists(cache_orig)) {
+  map(2014:2022, \(y) read_year(y, "_before_classfix")$nat) |> list_rbind() |> write_csv(cache_orig)
+}
+
+read_cache <- \(f) read_csv(f, col_types = cols(year = col_integer(), dup_row = col_logical(),
+                                                vehicle_model_year = col_integer(), stock = col_double(),
+                                                .default = col_character()))
+raw <- read_cache(cache_file)
+# original classes to 2022, then the 2023-2025 files (which the repair did not touch)
+raw_orig <- bind_rows(read_cache(cache_orig), raw |> filter(year >= 2023))
+```
+
+```{r fix-check}
+totals <- raw |>
+  summarise(unfixed = sum(stock), fixed = sum(stock[!dup_row]), .by = year)
+va <- read_csv(file.path(out_dir, "check_dup_county_states.csv"), show_col_types = FALSE)
+
+totals |>
+  filter(year >= 2022) |>
+  left_join(va |> filter(state_name == "Virginia") |> select(year, virginia_fixed = fixed),
+            by = join_by(year)) |>
+  mutate(across(-year, scales::comma)) |>
+  knitr::kable(col.names = c("Year-end", "All rows", "Doubled counties removed", "Virginia, removed"),
+               caption = "National totals (all classes) before and after removing the doubled county rows.")
+```
+
+```{r counts}
+with_strata <- function(d) {
+  d |>
+    filter(!is.na(vehicle_model_year)) |>
+    rename(model_year = vehicle_model_year) |>
+    mutate(VehicleClass = case_when(
+             yip_tempo_class %in% c("Compact", "Midsize") ~ "Car",
+             yip_tempo_class == "SUV" ~ "SUV",
+             yip_tempo_class == "Pickup" ~ "Pickup"),
+           pt  = if_else(Tech == "ICEV_Gasoline", "ICE", Tech),
+           hev = str_detect(coalesce(tempo_fuel_type_with_range, ""), "^HEV"))
+}
+base <- raw |> with_strata() |> filter(!is.na(VehicleClass))
+fixed <- base |> filter(!dup_row)
+# every class in the file, including class 2b, "exclude" and vehicles with no class
+allcls <- raw |> with_strata() |> filter(!dup_row)
+# the same two tables with the 2014-2022 classes as they were before the repair
+allcls_orig <- raw_orig |> with_strata() |> filter(!dup_row)
+fixed_orig  <- allcls_orig |> filter(!is.na(VehicleClass))
+
+# Two families of strata.
+#  - Class-free ("All vehicles" and the powertrains): every vehicle in the file,
+#    whatever its class. These do not depend on the class coding.
+#  - Class-based (cars, SUVs, pickups, their sum "All LDV", and class x powertrain),
+#    as in survival.qmd.
+# "ICE" is Tech == ICEV_Gasoline and so includes hybrids, as in ev_survival.qmd.
+# "HEV" is the hybrid subset of ICE, from the fuel-type label.
+counts_A <- bind_rows(
+  allcls |> mutate(set = "All", stratum = "All vehicles"),
+  allcls |> filter(pt %in% c("ICE", "BEV", "PHEV")) |> mutate(set = "Powertrain", stratum = pt),
+  allcls |> filter(hev) |> mutate(set = "Powertrain", stratum = "HEV"),
+  allcls |> filter(pt %in% c("BEV", "PHEV")) |> mutate(set = "Powertrain", stratum = "BEV+PHEV"),
+  fixed |> mutate(set = "Class", stratum = "All LDV"),
+  fixed |> mutate(set = "Class", stratum = VehicleClass),
+  fixed |> filter(pt %in% c("ICE", "BEV", "PHEV")) |>
+    mutate(set = "Class x powertrain", stratum = paste(VehicleClass, pt)),
+  base |> mutate(set = "Unfixed", stratum = "All LDV, doubled counties left in"),
+  fixed_orig |> mutate(set = "Original classes", stratum = "All LDV, original classes"),
+  fixed_orig |> mutate(set = "Original classes", stratum = paste0(VehicleClass, ", original classes"))
+) |>
+  summarise(n = sum(stock), .by = c(set, stratum, year, model_year)) |>
+  mutate(snapshot = paste0(year, "Q4"), snap_time = year + 1) |>
+  select(-year)
+```
+
+```{r functions}
+# --- generic cohort machinery (used for the class x powertrain files and the make/model panel) ---
+
+# every cohort gets a row at every snapshot it could appear in (0 if absent)
+complete_counts <- function(counts) {
+  counts |>
+    complete(nesting(set, stratum), model_year, nesting(snapshot, snap_time), fill = list(n = 0)) |>
+    filter(any(n > 0), .by = c(stratum, model_year)) |>
+    filter(model_year <= snap_time + 1) |>
+    mutate(age = snap_time - 1 - model_year)
+}
+
+pair_label <- function(s0, s1) {
+  y0 <- as.integer(str_sub(s0, 1, 4)); y1 <- as.integer(str_sub(s1, 1, 4))
+  if_else(str_ends(s0, "Q4") & str_ends(s1, "Q4"),
+          if_else(y1 == y0 + 1, paste0(y0, "/", str_sub(y1, 3, 4)), paste0(y0, "-", str_sub(y1, 3, 4))),
+          paste0(s0, "\u2192", s1))
+}
+
+# one row per cohort and pair of successive snapshots
+make_steps <- function(counts) {
+  counts |>
+    arrange(stratum, model_year, snap_time) |>
+    mutate(n0 = n, n1 = lead(n), t0 = snap_time, t1 = lead(snap_time),
+           snap0 = snapshot, snap1 = lead(snapshot), .by = c(stratum, model_year)) |>
+    filter(!is.na(n1), n0 > 0) |>
+    transmute(set, stratum, model_year, snap0, snap1, pair = pair_label(snap0, snap1),
+              t0, t1, dt = t1 - t0, age0 = t0 - 1 - model_year, age1 = t1 - 1 - model_year,
+              age_bin = floor(age0 + 1e-9),
+              n0, n1, ratio = n1 / n0, s_ann = ratio^(1 / dt),
+              h = if_else(n1 > 0, -log(ratio) / dt, NA_real_))
+}
+
+# median of the other finite values whose key is within +/- width
+med_others <- function(v, key, width = 2) {
+  map_dbl(seq_along(v), \(i) {
+    j <- which(abs(key - key[i]) <= width & key != key[i] & is.finite(v))
+    if (length(j) >= 2) median(v[j]) else NA_real_
+  })
+}
+
+screen_steps <- function(steps, parent, nb_thr = 0.03, rel_thr = 0.04, rise_thr = 0.02, z = 4) {
+  par <- steps |> filter(stratum == parent) |> select(model_year, snap0, h_par = h)
+  steps |>
+    left_join(par, by = join_by(model_year, snap0)) |>
+    mutate(elig = age0 >= 1 - 1e-9 & n0 >= min_n, x = h - h_par) |>
+    mutate(h_nb = med_others(if_else(elig, h, NA_real_), model_year), .by = c(stratum, snap0, snap1)) |>
+    arrange(stratum, model_year, t0) |>
+    # the cohort's usual gap to the fleet, as a difference (x) and as a ratio (q)
+    mutate(q = if_else(!is.na(h_par) & h_par >= 0.005, h / h_par, NA_real_),
+           x_own = med_others(if_else(elig, x, NA_real_), seq_along(t0), width = 3),
+           q_own = med_others(if_else(elig, q, NA_real_), seq_along(t0), width = 3),
+           .by = c(stratum, model_year)) |>
+    mutate(se     = sqrt(pmax(abs(h), 0.01, na.rm = TRUE) / (n0 * dt)),
+           thr_rel = pmax(rel_thr / sqrt(pmin(dt, 1)), z * se),
+           f_gone = elig & n1 == 0,
+           f_rise = elig & n1 > n0,
+           f_rise_big = f_rise & s_ann > 1 + rise_thr,
+           f_nb   = elig & stratum == parent & !is.na(h) & !is.na(h_nb) &
+                      abs(h - h_nb) > pmax(nb_thr / sqrt(pmin(dt, 1)), z * se),
+           # off the usual gap both as a difference and as a ratio, so that a year in which
+           # the whole fleet's loss rate halves or doubles does not flag every cohort
+           f_rel  = elig & stratum != parent & !is.na(x) & !is.na(x_own) &
+                      abs(x - x_own) > thr_rel &
+                      (is.na(q_own) | is.na(h_par) | abs(h - h_par * q_own) > thr_rel),
+           screened = f_gone | f_rise_big | f_nb | f_rel)
+}
+
+# expected loss for screened steps; h_use = observed unless screened
+bridge_steps <- function(sc, parent) {
+  age_pool <- sc |>
+    filter(!screened, n0 >= min_n, !is.na(h)) |>
+    summarise(h_age = sum(n0 * dt * h) / sum(n0 * dt), .by = c(stratum, age_bin))
+  par_pool <- age_pool |> filter(stratum == parent) |> select(age_bin, h_age_par = h_age)
+  sc <- sc |>
+    left_join(age_pool, by = join_by(stratum, age_bin)) |>
+    left_join(par_pool, by = join_by(age_bin))
+  p <- sc |>
+    filter(stratum == parent) |>
+    mutate(h_nb_ok = med_others(if_else(elig & !screened, h, NA_real_), model_year), .by = c(snap0, snap1)) |>
+    mutate(h_bridge = coalesce(h_nb_ok, h_age), h_use = if_else(screened, h_bridge, h)) |>
+    select(-h_nb_ok)
+  ch <- sc |>
+    filter(stratum != parent) |>
+    left_join(p |> select(model_year, snap0, h_par_use = h_use), by = join_by(model_year, snap0)) |>
+    arrange(stratum, model_year, t0) |>
+    mutate(x_typ = med_others(if_else(elig & !screened, x, NA_real_), seq_along(t0), width = 3),
+           q_typ = med_others(if_else(elig & !screened, q, NA_real_), seq_along(t0), width = 3),
+           .by = c(stratum, model_year)) |>
+    mutate(h_ref = coalesce(h_par_use, h_age_par),
+           h_add = pmax(h_ref + coalesce(x_typ, h_age - h_age_par, 0), 0),
+           h_mul = pmax(h_ref * q_typ, 0),
+           # mean of the additive and the proportional expectation where both exist
+           h_bridge = if_else(is.na(h_mul), h_add, (h_add + h_mul) / 2),
+           h_use = if_else(screened, h_bridge, h)) |>
+    select(-h_par_use, -x_typ, -q_typ, -h_ref, -h_add, -h_mul)
+  bind_rows(p, ch)
+}
+
+# cohort curves relative to the first observed count at age >= base_age
+make_curves <- function(st, base_age = 1) {
+  cur <- st |>
+    filter(age0 >= base_age - 1e-9) |>
+    arrange(stratum, model_year, t0) |>
+    mutate(a_first = first(age0), n_first = first(n0),
+           rel_raw = cumprod(ratio), rel_bridged = exp(-cumsum(h_use * dt)),
+           n_screened = cumsum(screened), .by = c(stratum, model_year)) |>
+    filter(n_first >= min_n)
+  bind_rows(
+    cur |>
+      slice_min(t0, n = 1, by = c(stratum, model_year)) |>
+      transmute(set, stratum, model_year, a_first, n_first, snapshot = snap0, age = age0, n = n0,
+                rel_raw = 1, rel_bridged = 1, n_screened = 0L, step_screened = FALSE),
+    cur |>
+      transmute(set, stratum, model_year, a_first, n_first, snapshot = snap1, age = age1, n = n1,
+                rel_raw, rel_bridged, n_screened, step_screened = screened)
+  ) |>
+    arrange(stratum, model_year, age)
+}
+
+# pooled year-pair curve: annual survival at each integer age summed over pairs,
+# chained from age 1. raw = counts as they are (the existing method);
+# bridged = screened steps replaced.
+pooled_curve <- function(st, snaps = NULL) {
+  st |>
+    filter(abs(dt - 1) < 1e-9, age0 >= 1, abs(age0 - round(age0)) < 1e-9,
+           is.null(snaps) | snap0 %in% snaps, !is.na(h_use)) |>
+    summarise(s_raw = sum(n1) / sum(n0), s_bridged = sum(n0 * exp(-h_use)) / sum(n0),
+              n0 = sum(n0), .by = c(set, stratum, age0)) |>
+    arrange(stratum, age0) |>
+    filter(cumall(age0 == first(age0) + row_number() - 1 & first(age0) == 1), .by = stratum) |>
+    mutate(R_raw = cumprod(s_raw), R_bridged = cumprod(s_bridged), age = age0 + 1, .by = stratum)
+}
+with_start <- function(pc) {   # add the age-1 point (survival = 1)
+  bind_rows(pc |> distinct(set, stratum) |> mutate(age = 1, R_raw = 1, R_bridged = 1),
+            pc |> select(set, stratum, age, R_raw, R_bridged, s_raw, s_bridged, n0)) |>
+    arrange(stratum, age)
+}
+
+# survival over fixed age spans, by cohort
+span_survival <- function(st, spans) {
+  map2(spans$a_from, spans$a_to, \(a, b) {
+    st |>
+      filter(age0 >= a - 1e-9, age1 <= b + 1e-9) |>
+      arrange(t0) |>
+      summarise(covered = sum(dt), S_raw = prod(ratio), S_bridged = exp(-sum(h_use * dt)),
+                S_adj = exp(-sum(h_use * exp(-coalesce(shock, 0)) * dt)),
+                n_screened = sum(screened), n_start = first(n0),
+                t_from = first(t0), t_to = last(t1), .by = c(set, stratum, model_year)) |>
+      filter(abs(covered - (b - a)) < 1e-6, n_start >= min_n) |>
+      mutate(a_from = a, a_to = b, span = paste0("age ", a, " to ", b))
+  }) |>
+    list_rbind()
+}
+```
+
+```{r steps}
+class_sets <- c("Class", "Class x powertrain")
+# sets kept only to show what a correction removes (sections 2 and 4)
+check_sets <- c("Unfixed", "Original classes")
+
+counts_allmy <- complete_counts(counts_A)
+counts_all <- counts_allmy |> filter(model_year >= my_min)
+steps_unfixed <- make_steps(counts_all |> filter(set == "Unfixed"))
+# class-based steps with the 2014-2022 classes as they were before the repair
+steps_original <- make_steps(counts_all |> filter(set == "Original classes")) |>
+  mutate(stratum = str_remove(stratum, ", original classes"))
+# every model year in the files (back to 1967), counts as they are: used only
+# for the pooled year-pair curve, which is how the existing analysis is built
+steps_allmy <- make_steps(counts_allmy |> filter(!set %in% check_sets)) |> mutate(h_use = h)
+
+counts <- counts_all |> filter(!set %in% check_sets)
+run_family <- \(cn, parent) make_steps(cn) |> screen_steps(parent) |> bridge_steps(parent)
+steps <- bind_rows(
+  run_family(counts |> filter(!set %in% class_sets), "All vehicles"),
+  run_family(counts |> filter(set %in% class_sets), "All LDV")) |>
+  mutate(shock = NA_real_)
+
+counts |> write_csv(file.path(out_dir, "cohort_counts_by_snapshot.csv"))
+counts |>
+  filter(set %in% c("All", "Class", "Powertrain")) |>
+  select(stratum, model_year, snapshot, n) |>
+  pivot_wider(names_from = snapshot, values_from = n) |>
+  arrange(stratum, model_year) |>
+  write_csv(file.path(out_dir, "cohort_counts_by_snapshot_wide.csv"))
+```
+
+The doubled-county rows inflate every cohort in the 2023 to 2025 files, so they raise 2022/23 survival at all ages. The table shows pooled annual survival for light-duty vehicles (cars, SUVs and pickups) by pair, with and without the rows. Both columns use the repaired class coding (section 4). Everything after this table uses the corrected counts only.
+
+```{r fix-effect}
+band_surv <- function(st, lo, hi) st |>
+  filter(age0 >= lo, age0 <= hi, dt == 1) |>
+  summarise(s = sum(n1) / sum(n0), .by = pair)
+
+fix_tbl <- bind_rows(
+  `Doubled counties left in` = band_surv(steps_unfixed, 2, 8),
+  `Removed` = band_surv(steps |> filter(stratum == "All LDV"), 2, 8), .id = "version") |>
+  pivot_wider(names_from = version, values_from = s) |>
+  mutate(difference = `Doubled counties left in` - Removed)
+fix_tbl |> write_csv(file.path(out_dir, "check_dup_county_effect_age2to8.csv"))
+fix_tbl |>
+  mutate(across(-pair, \(x) pct(x, 0.01))) |>
+  knitr::kable(col.names = c("Pair", "Doubled counties left in", "Removed", "Difference"),
+               caption = "Pooled annual survival, all light-duty, ages 2-8.")
+```
+
+# 3. The base count: when does a cohort peak?
+
+```{r buildup}
+#| fig-width: 10
+#| fig-height: 4.5
+buildup <- counts |>
+  filter(stratum %in% c("All vehicles", "BEV"), model_year >= 2013, model_year <= 2023, age >= -1, age <= 5) |>
+  mutate(n1 = sum(n[age == 1]), .by = c(stratum, model_year)) |>
+  filter(n1 > 0)
+
+p_build <- buildup |>
+  ggplot(aes(age, n / n1, color = model_year, group = model_year)) +
+  geom_hline(yintercept = 1, color = "#c3c2b7", linewidth = 0.4) +
+  geom_line(linewidth = 0.7) + geom_point(size = 1.2) +
+  facet_wrap(~ stratum) +
+  scale_color_viridis_c(option = "turbo", breaks = seq(2013, 2023, 2)) +
+  scale_x_continuous(breaks = -1:5) +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1.1)) +
+  labs(title = "Cohort count by age, relative to the count at age 1",
+       subtitle = "Model years 2013-2023. A model year is still being sold at ages -1 and 0.",
+       x = "Age (snapshot year - model year)", y = "Count / count at age 1", color = "Model year") +
+  theme_co + theme(legend.key.width = unit(1.5, "cm"))
+save_png(p_build, "fig01_cohort_buildup.png", 10, 4.5)
+```
+
+```{r base-sensitivity}
+base_tbl <- counts |>
+  filter(set %in% c("All", "Class", "Powertrain"), model_year >= 2013, model_year <= 2023) |>
+  summarise(n_age1 = sum(n[age == 1]), n_age2 = sum(n[age == 2]), peak = max(n),
+            peak_age = age[which.max(n)], .by = c(set, stratum, model_year)) |>
+  filter(n_age1 >= min_n) |>
+  mutate(peak_over_age1 = peak / n_age1, age2_over_age1 = if_else(n_age2 > 0, n_age2 / n_age1, NA_real_))
+base_tbl |> write_csv(file.path(out_dir, "base_count_sensitivity.csv"))
+
+base_tbl |>
+  summarise(cohorts = n(), `peak at age 1` = sum(peak_age == 1), `peak at age 2+` = sum(peak_age >= 2),
+            `largest peak / age-1 count` = pct(max(peak_over_age1) - 1),
+            `median age-2 / age-1 count` = pct(median(age2_over_age1, na.rm = TRUE) - 1),
+            .by = stratum) |>
+  knitr::kable(caption = "Model years 2013-2023: where each cohort's count peaks, and how far the peak or the age-2 count is from the age-1 count used as the base.")
+```
+
+The count at age 1 is the peak for almost every cohort. Where the peak comes later it is within a few percent of the age-1 count, except for plug-in hybrids, whose late peaks are relabelling (section 4). Using the peak instead of the age-1 count would lower those cohorts' whole curve by the percentage shown; using the age-2 count would raise every curve by about the first-year loss (1 to 2%). Neither changes the shape of a curve or the comparison between vintages by more than those amounts.
+
+# 4. Screening: file changes that look like survival
+
+```{r old-dip}
+#| fig-width: 10
+#| fig-height: 6.5
+file_versions <- c("Original files", "Repaired files (used in this report)")
+steps_both <- bind_rows(
+  steps_original |> mutate(files = file_versions[1]),
+  steps |> filter(set == "Class") |> mutate(files = file_versions[2])) |>
+  filter(stratum %in% c("Car", "SUV", "Pickup")) |>
+  mutate(files = factor(files, levels = file_versions),
+         stratum = factor(stratum, levels = c("Car", "SUV", "Pickup")))
+dip <- steps_both |>
+  filter(model_year %in% c(1994, 1998, 2001, 2003, 2004, 2006), dt == 1)
+p_dip <- dip |>
+  ggplot(aes(t1 - 1, s_ann, color = factor(model_year))) +
+  geom_hline(yintercept = 1, color = "#c3c2b7", linewidth = 0.4) +
+  geom_line(linewidth = 0.7) + geom_point(size = 1.2) +
+  facet_grid(files ~ stratum) +
+  scale_x_continuous(breaks = seq(2015, 2025, 2)) +
+  scale_y_continuous(labels = scales::percent) +
+  scale_color_viridis_d(option = "turbo") +
+  labs(title = "Annual change in cohort count for selected old model years, by class",
+       subtitle = "In the original files old pickups and SUVs drop in the 2021 file and return in the 2023 file. The repaired files remove the drop.",
+       x = "Year-end of the later snapshot", y = "Count / count a year earlier", color = "Model year") +
+  theme_co
+save_png(p_dip, "fig02_old_cohort_dip_2021_2022.png", 10, 6.5)
+
+dip_tbl <- steps_both |>
+  filter(model_year %in% 1996:2006, pair %in% c("2019/20", "2020/21", "2021/22", "2022/23", "2023/24")) |>
+  select(files, stratum, model_year, pair, ratio)
+dip_tbl |> write_csv(file.path(out_dir, "old_cohort_dip_by_class.csv"))
+dip_tbl |>
+  filter(stratum == "Pickup", pair %in% c("2019/20", "2020/21", "2022/23")) |>
+  mutate(ratio = pct(ratio - 1), files = if_else(files == file_versions[1], "original", "repaired")) |>
+  pivot_wider(names_from = c(pair, files), values_from = ratio, names_sep = ", ") |>
+  select(-stratum) |>
+  arrange(model_year) |>
+  knitr::kable(caption = "Change in the count of pickups by model year, in the original and the repaired files. 2019/20 is shown for comparison.")
+```
+
+In the original files, for model years 1990 to 1998, the 2021 file has 31 to 47% fewer pickups and 17 to 35% fewer SUVs than the 2020 file, and the 2023 file has 24 to 54% more pickups than the 2022 file. Vehicles do not come back in those numbers. The cause was in the interim files, not in the registrations: the national count of each model year over *all* classes moves smoothly through these years (and matches the make/model panel in section 10), while the number of vehicles with no class jumped. In the repaired files the same pickup cohorts fall 8 to 9% in 2020/21 and 7 to 8% in 2022/23, against 7 to 9% in 2019/20.
+
+```{r unclassified}
+band_my <- \(my) cut(my, c(0, 1989, 1998, 2003, 2008, 2013, 2018, 2100),
+                     labels = c("to 1989", "1990-98", "1999-2003", "2004-08", "2009-13", "2014-18", "2019+"))
+unclassified <- bind_rows(original = allcls_orig, repaired = allcls, .id = "files") |>
+  mutate(band = band_my(model_year), no_class = is.na(yip_tempo_class)) |>
+  summarise(no_class = sum(stock[no_class]), all = sum(stock), .by = c(files, year, band))
+unclassified |> write_csv(file.path(out_dir, "unclassified_vehicles_by_year.csv"))
+
+bind_rows(
+  unclassified |> summarise(value = scales::comma(round(sum(no_class), -3)), .by = c(files, year)) |>
+    mutate(row = paste0("Vehicles with no class, ", files, " files")) |> select(-files),
+  unclassified |> filter(files == "original", band != "to 1989") |>
+    transmute(year, row = paste0("Original files: share of model years ", band), value = pct(no_class / all))) |>
+  pivot_wider(names_from = year, values_from = value) |>
+  knitr::kable(col.names = c("", 2014:2025),
+               caption = "Vehicles with no vehicle class in the interim files before and after the repair, and their share of all vehicles of the same model years before it.")
+
+# vehicles whose class the repair changed: class totals by year, before and after
+class_shift <- bind_rows(original = allcls_orig, repaired = allcls, .id = "files") |>
+  mutate(class = coalesce(VehicleClass, if_else(is.na(yip_tempo_class), "No class", "Class 2b and excluded types"))) |>
+  summarise(vehicles = sum(stock), .by = c(files, year, class))
+class_shift |> write_csv(file.path(out_dir, "class_totals_original_vs_repaired.csv"))
+class_shift |>
+  mutate(row = paste0(class, ", ", files), value = scales::comma(vehicles / 1e6, accuracy = 0.1)) |>
+  arrange(factor(class, levels = c("Car", "SUV", "Pickup", "Class 2b and excluded types", "No class")), files) |>
+  select(row, year, value) |>
+  pivot_wider(names_from = year, values_from = value) |>
+  knitr::kable(col.names = c("Million vehicles", 2014:2025),
+               caption = "National class totals (all model years with a model-year value, doubled counties removed) in the original and the repaired files.")
+```
+
+**What was wrong.** The 2014 to 2022 files took the class from a make/model dictionary, and models whose names the dictionary did not hold were left without a class. In 2021 and 2022 that was about a fifth of model years 1990 to 1998 and 0.5 to 2% of model years 2004 to 2018 (against annual losses of 1 to 5%). In 2014 to 2016 it was 1 to 2% of model years 2008 and older. The older dictionary also classed some models differently from the one behind the 2023 to 2025 files. For example, it has the Chevrolet S10 as an SUV where the later files have a pickup, and three-quarter-ton pickups as pickups where the later files have class 2b. That put 3.4 to 4.7 million vehicles a year in 2014 to 2020 in a different class from the one the later files give them.
+
+**The repair.** Each make/model name in the 2014 to 2022 files gets the class that the 2023 file gives the same vehicles, matched by name, or by model family and model year where the name differs (scripts `kestrel/interim_class_*.R`). The vehicles were counted in the raw Experian files and moved within cells of state, county, registration type, model year and fuel type, so nothing but the class changes. Every total that does not involve class is the same in the original and the repaired files, and the class-free strata of this report are unchanged to the last digit. About 1,100 vehicles a year or fewer remain without a class. Another 0.2 to 0.4 million a year, in model families that the 2023 file splits across classes, keep their original class.
+
+**Effect on this report.** No class-based cohort step is now screened. Model year 2007 pickups, which fell 15% in 2020/21 and rose 6% in 2022/23 in the original files, now fall 2.7% and 3.8%. Pooled annual survival of cars and SUVs for 2016/17 is 1.4 to 1.7 points lower at ages 9 to 21 than with the original files, and in line with the neighbouring pairs: the 2014 to 2016 gap had closed in the 2017 file and inflated that pair. An earlier version of this report skipped the 2021 and 2022 snapshots for every class-based stratum; all twelve are now used.
+
+```{r screen-tables}
+flag_cols <- c("f_rise", "f_rise_big", "f_nb", "f_rel", "f_gone", "screened")
+screen_summary <- steps |>
+  filter(elig) |>
+  summarise(cohort_steps = n(), across(all_of(flag_cols), sum),
+            vehicles_in_screened = sum(n0[screened]), vehicles = sum(n0),
+            .by = c(set, stratum, pair))
+screen_summary |> write_csv(file.path(out_dir, "screening_summary_by_pair_stratum.csv"))
+
+screened_cells <- steps |>
+  filter(f_rise | screened) |>
+  transmute(set, stratum, pair, model_year, age0, n0, n1, annual_survival = s_ann,
+            expected_annual_survival = exp(-h_bridge), rise = f_rise, rise_over_2pct = f_rise_big,
+            vs_neighbours = f_nb, vs_fleet = f_rel, vanished = f_gone, bridged = screened) |>
+  arrange(set, stratum, pair, model_year)
+screened_cells |> write_csv(file.path(out_dir, "screened_cells.csv"))
+
+screen_summary |>
+  filter(set %in% c("All", "Class", "Powertrain")) |>
+  mutate(cell = if_else(screened == 0 & f_rise == 0, "",
+                        paste0(screened, if_else(f_rise > 0, paste0(" (", f_rise, "\u2191)"), "")))) |>
+  select(stratum, pair, cell) |>
+  pivot_wider(names_from = pair, values_from = cell, values_fill = "") |>
+  knitr::kable(caption = "Cohort steps (from age 1, at least 2,000 vehicles) screened and bridged, by stratum and snapshot pair. In brackets: steps where the count rose at all, including rises under 2% that are left as observed.")
+```
+
+```{r screen-big}
+screened_cells |>
+  filter(bridged, set == "Powertrain", stratum %in% c("BEV", "PHEV", "HEV"), n0 >= 15000) |>
+  mutate(change = pct(n1 / n0 - 1), expected = pct(expected_annual_survival - 1)) |>
+  transmute(Powertrain = stratum, Pair = pair, `Model year` = model_year, `Count before` = scales::comma(n0),
+            `Change` = change, `Expected change` = expected) |>
+  arrange(Powertrain, Pair, `Model year`) |>
+  knitr::kable(caption = "Screened steps for electrified powertrains, cohorts of 15,000 vehicles or more. 'Expected' is the bridged value: the fleet's change for that model year and pair plus the cohort's usual gap.")
+```
+
+```{r relabel-offsets}
+# does a BEV loss reappear as a PHEV gain in the same model year and pair?
+offsets <- steps |>
+  filter(stratum %in% c("BEV", "PHEV", "BEV+PHEV", "HEV"), pair %in% c("2015/16", "2017/18", "2020/21"),
+         model_year %in% 2011:2017, age0 >= 1) |>
+  mutate(excess = n1 - n0 * exp(-h_bridge)) |>
+  select(pair, model_year, stratum, excess) |>
+  pivot_wider(names_from = stratum, values_from = excess) |>
+  arrange(pair, model_year)
+offsets |> write_csv(file.path(out_dir, "relabel_offsets_bev_phev_hev.csv"))
+offsets |>
+  mutate(across(-c(pair, model_year), \(x) scales::comma(round(x, -1)))) |>
+  knitr::kable(caption = "Vehicles gained (+) or lost (-) beyond the expected change, by powertrain label, for the three pairs with the largest jumps.")
+```
+
+Reading the table: in 2015/16 the plug-in hybrid gains for model years 2012 to 2014 match hybrid losses of the same size, so vehicles moved from the hybrid label to the plug-in label. In 2020/21 the reverse happens for model years 2011 and 2012, and the battery-electric losses for model years 2014 to 2017 reappear as plug-in hybrid gains (the combined BEV+PHEV count barely moves for 2014 to 2016). Those are relabelling. The battery-electric losses in 2017/18 (model years 2013 to 2015) have no counterpart under another electrified label. These files cannot say whether they are vehicles moved to the gasoline label, where a few thousand vehicles cannot be seen among millions, or real exits. The make/model panel can: section 10 shows they are falls in the counts of particular models.
+
+How the curves treat screened steps: the *as observed* curves keep them, the *bridged* curves replace them. All vehicles, all light-duty, cars, SUVs, pickups and gasoline have no screened step at all, so for them the two versions are the same. Small rises in pickup counts (30 steps, 27 of them at ages 2 to 7, each of 2% a year or less) are kept as observed in both versions.
+
+# 5. Cohort survival curves
+
+```{r curves}
+# Cohort curves plus the reference curves used to attach left-truncated cohorts
+# (section 8). References are pooled year-pair curves built from bridged steps.
+anchor_sets <- list(first_pair = "2014Q4", first_three = c("2014Q4", "2015Q4", "2016Q4"), all_pairs = NULL)
+build_curves <- function(st) {
+  anchors <- imap(anchor_sets, \(snaps, nm) pooled_curve(st, snaps) |> with_start() |> mutate(anchor = nm)) |>
+    list_rbind()
+  anchor_wide <- anchors |>
+    select(stratum, age, anchor, R = R_bridged) |>
+    pivot_wider(names_from = anchor, values_from = R, names_prefix = "R_")
+  curves <- make_curves(st) |>
+    left_join(anchor_wide, by = join_by(stratum, a_first == age)) |>
+    # a cohort seen at age 1 needs no reference curve
+    mutate(across(starts_with("R_"), \(r) if_else(a_first == 1, 1, r)),
+           truncated = a_first > 1,
+           S_raw = R_first_three * rel_raw, S_bridged = R_first_three * rel_bridged,
+           S_lo = pmin(R_first_pair, R_first_three, R_all_pairs) * rel_bridged,
+           S_hi = pmax(R_first_pair, R_first_three, R_all_pairs) * rel_bridged)
+  list(curves = curves, anchors = anchors, anchor_wide = anchor_wide)
+}
+built <- build_curves(steps)
+curves <- built$curves; anchors <- built$anchors; anchor_wide <- built$anchor_wide
+
+# the existing method: every pair, every model year, counts as they are
+pooled_all <- pooled_curve(steps_allmy) |> with_start()
+pooled_all |> write_csv(file.path(out_dir, "pooled_yearpair_curve_existing_method.csv"))
+curves |> write_csv(file.path(out_dir, "cohort_survival_curves.csv"))
+anchors |> write_csv(file.path(out_dir, "reference_curves_for_anchoring.csv"))
+
+my_breaks <- \(l) { by <- if (diff(l) > 16) 5 else 2; seq(ceiling(l[1] / by) * by, floor(l[2]), by = by) }
+
+plot_curves <- function(strata, my_range, max_age, title, version = "S_raw", label_every = 2, ncol = NULL,
+                        cur = curves, anc = anchors) {
+  d <- cur |>
+    filter(stratum %in% strata, model_year >= my_range[1], model_year <= my_range[2], age <= max_age,
+           !is.na(.data[[version]])) |>
+    mutate(stratum = factor(stratum, levels = strata), S = .data[[version]])
+  ref <- anc |>
+    filter(anchor == "first_three", stratum %in% strata, age <= max_age) |>
+    mutate(stratum = factor(stratum, levels = strata))
+  ends <- d |> slice_max(age, n = 1, by = c(stratum, model_year)) |> filter(model_year %% label_every == 0)
+  starts <- d |> filter(truncated) |> slice_min(age, n = 1, by = c(stratum, model_year))
+  ggplot(d, aes(age, S)) +
+    geom_line(data = ref, aes(age, R_bridged), linetype = "22", color = "black", linewidth = 0.5) +
+    geom_line(aes(color = model_year, group = model_year), linewidth = 0.6) +
+    geom_point(data = starts, aes(color = model_year), shape = 21, fill = "white", size = 1.4) +
+    geom_point(data = d |> filter(step_screened), shape = 4, size = 1.3, color = "black") +
+    geom_text(data = ends, aes(label = str_sub(model_year, 3, 4), color = model_year),
+              size = 2.6, hjust = -0.25, check_overlap = TRUE, show.legend = FALSE) +
+    facet_wrap(~ stratum, ncol = ncol) +
+    scale_color_viridis_c(option = "turbo", breaks = my_breaks) +
+    scale_x_continuous(breaks = seq(0, max_age, if (max_age > 16) 5 else 2), expand = expansion(mult = c(0.02, 0.06))) +
+    scale_y_continuous(labels = scales::percent, limits = c(0, NA)) +
+    labs(title = title, x = "Age", y = "Share of the age-1 count still registered", color = "Model year") +
+    theme_co + theme(legend.key.width = unit(1.5, "cm"))
+}
+cap_curves <- paste(
+  "Solid lines: observed counts. Model years 2013+ start at 100% at age 1. Older model years start (open circle) on the dashed",
+  "reference curve at the age they are first seen; the level of that start is modelled, the path after it is observed.",
+  "Dashed: pooled year-pair curve from the 2014/15-2016/17 pairs. Crosses: screened steps. Line-end labels: model year.", sep = "\n")
+```
+
+```{r curves-all}
+#| fig-width: 10
+#| fig-height: 6.5
+p <- plot_curves("All vehicles", c(1995, 2024), 30, "Cohort survival by model year, all vehicles") +
+  labs(caption = cap_curves)
+save_png(p, "fig03_cohort_curves_all_ldv.png", 10, 6.5)
+```
+
+```{r curves-all-zoom}
+#| fig-width: 10
+#| fig-height: 5.5
+zoom <- curves |> filter(stratum == "All vehicles", !truncated, model_year <= 2023)
+p <- zoom |>
+  ggplot(aes(age, S_raw, color = model_year, group = model_year)) +
+  geom_line(data = pooled_all |> filter(stratum == "All vehicles", age <= 12), aes(age, R_raw), inherit.aes = FALSE,
+            linetype = "22", color = "black", linewidth = 0.6) +
+  geom_line(linewidth = 0.8) + geom_point(size = 1.3) +
+  geom_text(data = zoom |> slice_max(age, n = 1, by = model_year), aes(label = model_year),
+            size = 2.8, hjust = -0.2, show.legend = FALSE) +
+  scale_color_viridis_c(option = "turbo") +
+  scale_x_continuous(breaks = 1:13, limits = c(1, 13)) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Cohorts observed from age 1: model years 2013-2023, all vehicles",
+       subtitle = "Dashed: pooled year-pair curve, all pairs 2014/15-2024/25 (the existing method)",
+       x = "Age", y = "Share of the age-1 count still registered", color = "Model year") +
+  theme_co + theme(legend.position = "none")
+save_png(p, "fig04_cohort_curves_all_ldv_from_new.png", 10, 5.5)
+```
+
+```{r curves-class}
+#| fig-width: 11
+#| fig-height: 5.5
+p <- plot_curves(c("Car", "SUV", "Pickup"), c(1995, 2024), 30, "Cohort survival by model year and class", label_every = 4) +
+  labs(caption = cap_curves)
+save_png(p, "fig05_cohort_curves_by_class.png", 11, 5.5)
+```
+
+```{r curves-powertrain}
+#| fig-width: 11
+#| fig-height: 8
+ev_strata <- c("BEV", "PHEV", "HEV", "ICE")
+p1 <- plot_curves(ev_strata, c(2011, 2024), 14, "As observed", "S_raw", label_every = 1, ncol = 4) +
+  coord_cartesian(ylim = c(0.5, 1.3))
+p2 <- plot_curves(ev_strata, c(2011, 2024), 14, "Screened steps bridged (partly modelled)", "S_bridged",
+                  label_every = 1, ncol = 4) +
+  coord_cartesian(ylim = c(0.5, 1.05)) + theme(legend.position = "none")
+p <- p1 / p2 + plot_annotation(
+  title = "Cohort survival by model year and powertrain, model years 2011-2024",
+  caption = paste0(cap_curves, "\nICE includes hybrids. HEV is the hybrid subset, by the file's fuel label."),
+  theme = theme_co)
+save_png(p, "fig06_cohort_curves_by_powertrain.png", 11, 8)
+```
+
+```{r curves-class-pt}
+#| fig-width: 10
+#| fig-height: 4.5
+p <- plot_curves(c("Car BEV", "SUV BEV", "Car PHEV", "SUV PHEV"), c(2011, 2024), 14,
+                 "Bridged cohort survival, plug-in vehicles by class (partly modelled)", "S_bridged",
+                 label_every = 1, ncol = 4) +
+  coord_cartesian(ylim = c(0.5, 1.05))
+save_png(p, "fig07_cohort_curves_class_x_powertrain.png", 10, 4.5)
+```
+
+In the powertrain figure the upper row shows what the labels do to the curves: battery-electric model years 2014 and 2015 step down twice, and plug-in hybrid model years 2011 to 2014 go off the scale. The lower row replaces the screened steps. There, battery-electric model years 2013 to 2016 run 8 to 13 points below gasoline by age 7, and model years 2018 and later run close to it. Section 10 shows which of the two rows is nearer the truth for each jump.
+
+# 6. The model-year × age surface
+
+Each cell is one cohort in one snapshot pair. Read along a row for one vintage as it ages, down a column for different vintages at the same age, and along a diagonal for one calendar year. In the right-hand panel below the colour runs along the diagonals, not along the rows: whole calendar years are red or blue across all ages, and no single model-year row stands out.
+
+```{r lexis-fn}
+pool_age <- steps |>
+  filter(dt == 1, age0 >= 1) |>
+  summarise(s_pool = sum(n1) / sum(n0), .by = c(stratum, age0))
+
+surface <- steps |>
+  filter(age0 >= 1, n0 >= min_n) |>
+  left_join(pool_age, by = join_by(stratum, age0)) |>
+  mutate(dev_pts = 100 * (s_ann - s_pool))
+surface |>
+  select(set, stratum, model_year, pair, snap0, snap1, dt, age0, age1, n0, n1, annual_survival = s_ann,
+         pooled_survival_same_age = s_pool, deviation_pts = dev_pts, rise = f_rise, vs_neighbours = f_nb,
+         vs_fleet = f_rel, bridged = screened, bridged_annual_survival = h_bridge) |>
+  mutate(bridged_annual_survival = if_else(bridged, exp(-bridged_annual_survival), NA_real_)) |>
+  write_csv(file.path(out_dir, "annual_survival_surface.csv"))
+
+diag_lines <- function(years, max_age) {
+  list(geom_abline(slope = -1, intercept = years, color = "black", linewidth = 0.25, linetype = "31"))
+}
+plot_lexis <- function(strata, my_range, max_age, fill_var, title, subtitle, ncol = NULL, lim = 4) {
+  d <- surface |>
+    filter(stratum %in% strata, model_year >= my_range[1], model_year <= my_range[2], age0 < max_age) |>
+    mutate(stratum = factor(stratum, levels = strata))
+  g <- ggplot(d) +
+    geom_rect(aes(xmin = age0, xmax = pmin(age1, max_age), ymin = model_year - 0.5, ymax = model_year + 0.5,
+                  fill = .data[[fill_var]])) +
+    geom_point(data = d |> filter(screened), aes((age0 + pmin(age1, max_age)) / 2, model_year),
+               shape = 4, size = 0.9, color = "black") +
+    diag_lines(c(2020, 2023), max_age) +
+    facet_wrap(~ stratum, ncol = ncol) +
+    scale_x_continuous(breaks = seq(0, max_age, if (max_age > 16) 5 else 2), expand = c(0, 0)) +
+    scale_y_continuous(breaks = seq(1990, 2025, if (diff(my_range) > 16) 5 else 2), expand = c(0, 0)) +
+    coord_cartesian(xlim = c(1, max_age), ylim = c(my_range[1] - 0.5, my_range[2] + 0.5)) +
+    labs(title = title, subtitle = subtitle, x = "Age at the start of the step", y = "Model year") +
+    theme_co + theme(legend.key.width = unit(1.2, "cm"), panel.grid = element_blank()) +
+    guides(fill = guide_colorbar(title.position = "top"))
+  if (fill_var == "dev_pts") {
+    g + scale_fill_gradient2(low = "#b2182b", mid = "#f7f7f7", high = "#2166ac", midpoint = 0,
+                             limits = c(-lim, lim), oob = scales::squish, name = "Points vs pooled rate at the same age")
+  } else {
+    g + scale_fill_viridis_c(option = "magma", direction = 1, limits = c(0.80, 1), oob = scales::squish,
+                             labels = scales::percent, name = "Annual survival")
+  }
+}
+cap_lexis <- paste("Crosses: screened steps. Dashed diagonals: the year-end 2020 and year-end 2023 snapshots. The three diagonal bands of cells between them are the pairs",
+                   "2020/21, 2021/22 and 2022/23, the pairs that the class repair of the 2021 and 2022 files changes most (section 4).", sep = "\n")
+```
+
+```{r lexis-all}
+#| fig-width: 11
+#| fig-height: 6
+p1 <- plot_lexis("All vehicles", c(1990, 2023), 30, "s_ann", "Annual survival", NULL)
+p2 <- plot_lexis("All vehicles", c(1990, 2023), 30, "dev_pts", "Difference from the pooled rate at the same age", NULL)
+p <- p1 + p2 + plot_annotation(title = "Model year x age surface of annual survival, all vehicles",
+                               caption = cap_lexis, theme = theme_co)
+save_png(p, "fig08_lexis_all_ldv.png", 11, 6)
+```
+
+```{r lexis-class}
+#| fig-width: 11
+#| fig-height: 5.5
+p <- plot_lexis(c("Car", "SUV", "Pickup"), c(1990, 2023), 30, "dev_pts",
+                "Annual survival minus the pooled rate at the same age, by class",
+                "Blue: the cohort lost less than usual for its age in that pair. Red: more.") +
+  labs(caption = cap_lexis)
+save_png(p, "fig09_lexis_by_class.png", 11, 5.5)
+```
+
+```{r lexis-pt}
+#| fig-width: 11
+#| fig-height: 4.8
+p <- plot_lexis(c("BEV", "PHEV", "HEV", "ICE"), c(2008, 2023), 14, "dev_pts",
+                "Annual survival minus the pooled rate at the same age, by powertrain",
+                "Colour scale is +/- 8 points. As observed, so relabelling shows as saturated cells with crosses.",
+                ncol = 4, lim = 8) +
+  labs(caption = cap_lexis)
+save_png(p, "fig10_lexis_by_powertrain.png", 11, 4.8)
+```
+
+# 7. Vintage, age and calendar year
+
+## 7.1 Which calendar years stand out
+
+```{r period-table}
+bands <- tribble(~band, ~lo, ~hi, "ages 2-8", 2, 8, "ages 9-14", 9, 14, "ages 15-21", 15, 21)
+band_of <- \(a) case_when(a <= 8 ~ "ages 2-8", a <= 14 ~ "ages 9-14", .default = "ages 15-21")
+
+period_tbl <- steps |>
+  filter(set %in% c("All", "Class"), dt == 1, age0 >= 2, age0 <= 21) |>
+  mutate(band = band_of(age0)) |>
+  summarise(survival = sum(n1) / sum(n0), .by = c(stratum, band, pair))
+period_tbl |> write_csv(file.path(out_dir, "pooled_survival_by_pair_ageband.csv"))
+
+period_tbl |>
+  filter(stratum == "All vehicles") |>
+  mutate(survival = pct(survival)) |>
+  pivot_wider(names_from = pair, values_from = survival) |>
+  select(-stratum) |>
+  knitr::kable(caption = "All vehicles: pooled annual survival by snapshot pair and age band (each pair pools different model years).")
+```
+
+```{r apc}
+# Age-period-cohort model of the annual loss rate: losses ~ quasi-Poisson,
+# log link, exposure = mean of the two counts. Only the departures of period
+# and cohort effects from a straight line are identified, so both are detrended.
+fit_apc <- function(d) {
+  d <- d |>
+    mutate(losses = n0 * (1 - exp(-pmax(h_use, 0))), expo = n0 * (1 + exp(-pmax(h_use, 0))) / 2,
+           A = factor(age0), P = factor(snap0), C = factor(model_year))
+  f <- \(rhs) glm(as.formula(paste("losses ~", rhs, "+ offset(log(expo))")), family = quasipoisson, data = d)
+  m <- list(`age` = f("A"), `age + linear drift` = f("A + model_year"), `age + period` = f("A + P"),
+            `age + cohort` = f("A + C"), `age + period + cohort` = f("A + P + C"))
+  dev <- tibble(model = names(m), deviance = map_dbl(m, deviance), df = map_int(m, df.residual))
+  detrended <- function(prefix, keys, num) {
+    v <- coef(m[[5]])[paste0(prefix, keys)]
+    v[is.na(v)] <- 0
+    tibble(key = keys, num = num, effect = unname(resid(lm(v ~ num))))
+  }
+  pk <- levels(d$P); ck <- levels(d$C)
+  list(dev = dev,
+       period = detrended("P", pk, as.integer(str_sub(pk, 1, 4))),
+       cohort = detrended("C", ck, as.integer(ck)))
+}
+
+apc_data <- steps |>
+  filter(set %in% c("All", "Class"), dt == 1, age0 >= 2, age0 <= 21, n0 >= min_n, !is.na(h_use)) |>
+  mutate(band = band_of(age0))
+
+apc_all  <- apc_data |> nest(.by = stratum) |> mutate(fit = map(data, fit_apc))
+apc_band <- apc_data |> nest(.by = c(stratum, band)) |> mutate(fit = map(data, fit_apc))
+
+apc_dev    <- apc_all |> mutate(dev = map(fit, "dev")) |> select(stratum, dev) |> unnest(dev)
+apc_cohort <- apc_all |> mutate(e = map(fit, "cohort")) |> select(stratum, e) |> unnest(e) |>
+  transmute(stratum, model_year = num, effect)
+apc_period <- bind_rows(
+  apc_all |> mutate(band = "ages 2-21", e = map(fit, "period")) |> select(stratum, band, e) |> unnest(e),
+  apc_band |> mutate(e = map(fit, "period")) |> select(stratum, band, e) |> unnest(e)) |>
+  transmute(stratum, band, snap0 = key, pair = pair_label(key, paste0(num + 1, "Q4")), effect)
+
+apc_dev |> write_csv(file.path(out_dir, "apc_deviance.csv"))
+apc_period |> write_csv(file.path(out_dir, "apc_period_effects_detrended.csv"))
+apc_cohort |> write_csv(file.path(out_dir, "apc_cohort_effects_detrended.csv"))
+
+# attach the age-band period departures to the steps (used for the adjusted vintage comparison)
+steps <- steps |>
+  select(-shock) |>
+  mutate(band = if_else(dt == 1 & age0 >= 2 & age0 <= 21, band_of(age0), NA_character_)) |>
+  left_join(apc_period |> select(stratum, band, snap0, shock = effect), by = join_by(stratum, band, snap0))
+```
+
+```{r apc-dev}
+apc_dev |>
+  mutate(base = deviance[model == "age + linear drift"], full = deviance[model == "age + period + cohort"],
+         .by = stratum) |>
+  mutate(share = if_else(model %in% c("age + period", "age + cohort", "age + period + cohort"),
+                         pct((base - deviance) / (base - full), 1), "")) |>
+  select(stratum, model, share) |>
+  filter(share != "") |>
+  pivot_wider(names_from = model, values_from = share) |>
+  knitr::kable(caption = "Share of the variation left after age and a linear drift (ages 2-21) that is removed by adding calendar-year terms, model-year terms, or both.")
+```
+
+```{r apc-plot}
+#| fig-width: 11
+#| fig-height: 7
+band_levels <- c("ages 2-21", "ages 2-8", "ages 9-14", "ages 15-21")
+p1 <- apc_period |>
+  filter(!(stratum == "Pickup" & band == "ages 2-8")) |>   # loss rates near zero: ratios are unstable
+  mutate(stratum = factor(stratum, levels = names(class_cols)), band = factor(band, levels = band_levels),
+         yr = as.integer(str_sub(snap0, 1, 4))) |>
+  ggplot(aes(yr, exp(effect) - 1, color = band, group = band)) +
+  geom_hline(yintercept = 0, color = "#c3c2b7") +
+  geom_line(linewidth = 0.7) + geom_point(size = 1.2) +
+  facet_wrap(~ stratum, nrow = 1) +
+  scale_x_continuous(breaks = seq(2014, 2024, 2), labels = \(y) paste0(y, "/", str_sub(y + 1, 3, 4))) +
+  scale_y_continuous(labels = scales::percent) +
+  scale_color_manual(values = c(`ages 2-21` = "black", `ages 2-8` = "#1baf7a", `ages 9-14` = "#2a78d6", `ages 15-21` = "#b2182b")) +
+  labs(title = "Calendar years: annual loss rate relative to a straight-line trend across pairs",
+       subtitle = "+20% means the loss rate (1 - annual survival) was a fifth higher than the trend in that pair. Pickups at ages 2-8 are omitted (loss rates near zero).",
+       x = "Snapshot pair", y = "Loss rate vs trend", color = NULL) +
+  theme_co + theme(axis.text.x = element_text(angle = 45, hjust = 1))
+# model years with at least five age cells in the fit
+cohort_cells <- apc_data |> count(stratum, model_year, name = "cells")
+p2 <- apc_cohort |>
+  inner_join(cohort_cells |> filter(cells >= 5), by = join_by(stratum, model_year)) |>
+  filter(stratum != "Pickup") |>
+  mutate(stratum = factor(stratum, levels = names(class_cols))) |>
+  ggplot(aes(model_year, exp(effect) - 1, color = stratum)) +
+  geom_hline(yintercept = 0, color = "#c3c2b7") +
+  geom_line(linewidth = 0.7) + geom_point(size = 1.2) +
+  scale_color_manual(values = class_cols) +
+  scale_x_continuous(breaks = seq(1994, 2022, 2)) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Model years: annual loss rate relative to a straight-line trend across model years",
+       subtitle = "Ages 2-21, model years with at least five cells. Only the bends are identified; a steady improvement or worsening across vintages is not.",
+       x = "Model year", y = "Loss rate vs trend", color = NULL) +
+  theme_co
+p <- p1 / p2
+save_png(p, "fig11_apc_period_and_cohort.png", 11, 7)
+```
+
+The model has a multiplicative form: each calendar year scales the loss rate at every age by the same factor. The upper panel checks this by fitting three age bands separately. The bands agree closely from 2018/19 on; before that, ages 2 to 8 swing more than the older bands. Pickup loss rates at ages 2 to 8 are near zero, so ratios for them are unstable and are left out. With the repaired class coding the all-ages estimates for cars and SUVs are within 3 points of "All vehicles" in every pair. Pickups differ by up to 11 points in the first two pairs.
+
+## 7.2 Vintages at the same ages
+
+Each panel below holds the ages fixed and moves across model years, so every point sits in a different five-year calendar window (printed under the model year). The solid line is what the counts give. The dotted line removes each calendar year's departure from trend using the age-band estimates above.
+
+```{r spans}
+spans_main <- tribble(~a_from, ~a_to, 1, 6, 3, 8, 5, 10, 8, 13, 10, 15, 13, 18, 15, 20)
+spans_ev   <- tribble(~a_from, ~a_to, 1, 4, 2, 5, 3, 6, 4, 7, 5, 8, 1, 6, 3, 8, 5, 10)
+
+pool_span <- function(pc, spans) {   # the pooled year-pair curve over the same spans
+  map2(spans$a_from, spans$a_to, \(a, b) pc |>
+         summarise(S_pooled = R_raw[age == b] / R_raw[age == a], .by = stratum) |>
+         mutate(a_from = a, a_to = b)) |> list_rbind()
+}
+vint <- bind_rows(
+  span_survival(steps |> filter(set %in% c("All", "Class")), spans_main),
+  span_survival(steps |> filter(set %in% c("Powertrain", "Class x powertrain")), spans_ev)) |>
+  left_join(bind_rows(pool_span(pooled_all, spans_main), pool_span(pooled_all, spans_ev)) |> distinct(),
+            by = join_by(stratum, a_from, a_to)) |>
+  mutate(window = paste0(t_from - 1, "-", str_sub(t_to - 1, 3, 4)))
+vint |>
+  select(set, stratum, span, model_year, window, n_start, S_raw, S_bridged, S_period_adjusted = S_adj,
+         S_pooled_yearpair = S_pooled, n_screened) |>
+  write_csv(file.path(out_dir, "vintage_comparison_fixed_age_spans.csv"))
+```
+
+```{r spans-plot-all}
+#| fig-width: 11
+#| fig-height: 7.5
+plot_spans <- function(strata, span_set, title, cols, show_adj = TRUE) {
+  d <- vint |>
+    filter(stratum %in% strata, span %in% span_set) |>
+    mutate(span = factor(span, levels = span_set), stratum = factor(stratum, levels = strata),
+           xlab = paste0(model_year, "\n", window))
+  long <- d |>
+    pivot_longer(c(S_bridged, S_adj), names_to = "version", values_to = "S") |>
+    filter(show_adj | version == "S_bridged") |>
+    mutate(version = factor(if_else(version == "S_bridged", "observed", "calendar-year departures removed"),
+                            levels = c("observed", "calendar-year departures removed")))
+  ggplot(long, aes(reorder(xlab, model_year), S, color = stratum, group = interaction(stratum, version))) +
+    geom_hline(data = d |> distinct(span, stratum, S_pooled), aes(yintercept = S_pooled, color = stratum),
+               linetype = "22", linewidth = 0.4) +
+    geom_line(aes(linetype = version), linewidth = 0.6) +
+    geom_point(aes(shape = version), size = 1.6) +
+    facet_wrap(~ span, scales = "free", ncol = 3) +
+    scale_color_manual(values = cols) +
+    scale_shape_manual(values = c(observed = 16, `calendar-year departures removed` = 1)) +
+    scale_linetype_manual(values = c(observed = "solid", `calendar-year departures removed` = "dotted")) +
+    scale_y_continuous(labels = scales::percent) +
+    labs(title = title, x = "Model year, and the calendar years the span covers", y = "Survival over the span",
+         color = NULL, shape = NULL, linetype = NULL,
+         caption = paste("Dashed horizontal lines: the pooled year-pair curve over the same ages (all pairs).",
+                         "Dotted: single-year departures of each calendar year from a straight-line trend taken out (section 7.1). The slope that is left can be a vintage trend or a calendar trend.",
+                         "Vertical scales differ between panels.", sep = "\n")) +
+    theme_co + theme(axis.text.x = element_text(size = 7)) +
+    guides(color = if (length(strata) == 1) "none" else guide_legend())
+}
+p <- plot_spans("All vehicles", paste0("age ", spans_main$a_from, " to ", spans_main$a_to)[1:6],
+                "All vehicles: survival over the same five ages, by model year", class_cols)
+save_png(p, "fig12_vintage_spans_all_ldv.png", 11, 7.5)
+```
+
+```{r spans-plot-class}
+#| fig-width: 11
+#| fig-height: 7.5
+p <- plot_spans(c("Car", "SUV", "Pickup"), c("age 1 to 6", "age 3 to 8", "age 5 to 10", "age 8 to 13", "age 10 to 15", "age 13 to 18"),
+                "By class: survival over the same five ages, by model year", class_cols, show_adj = FALSE) +
+  labs(caption = "Dashed horizontal lines: the pooled year-pair curve over the same ages (all pairs). Vertical scales differ between panels.") +
+  guides(shape = "none", linetype = "none")
+save_png(p, "fig13_vintage_spans_by_class.png", 11, 7.5)
+```
+
+```{r spans-table}
+vint |>
+  filter(stratum == "All vehicles", a_to - a_from == 5) |>
+  summarise(`Model years` = paste0(min(model_year), "-", max(model_year)),
+            `Lowest` = paste0(pct(min(S_raw)), " (MY ", model_year[which.min(S_raw)], ")"),
+            `Highest` = paste0(pct(max(S_raw)), " (MY ", model_year[which.max(S_raw)], ")"),
+            `Range, observed (pts)` = round(100 * (max(S_raw) - min(S_raw)), 1),
+            `Range, calendar-year departures removed (pts)` = round(100 * (max(S_adj) - min(S_adj)), 1),
+            `Pooled year-pair curve` = pct(first(S_pooled)), .by = span) |>
+  knitr::kable(caption = "All vehicles: spread of five-year survival across model years, at the same ages.")
+```
+
+The observed lines zigzag with the calendar window. Once the single-year departures are removed the zigzags shrink and what is left is mostly a slope: falling slightly with model year at young ages, rising at ages 10 and over. That slope is the part that cannot be assigned to vintage or to calendar time.
+
+## 7.3 Each vintage against the pooled year-pair curve
+
+The pooled curve here is the existing method on the corrected counts: all eleven pairs, every model year in the files, counts as they are.
+
+```{r vs-pooled}
+#| fig-width: 11
+#| fig-height: 5
+vs_pool <- curves |>
+  filter(set %in% c("All", "Class"), stratum != "All LDV") |>
+  left_join(pooled_all |> select(stratum, age, R_pool = R_raw), by = join_by(stratum, age)) |>
+  left_join(pooled_all |> select(stratum, a_first = age, R_pool_first = R_raw), by = join_by(stratum, a_first)) |>
+  mutate(ratio_to_pooled = rel_raw / (R_pool / R_pool_first))
+vs_pool |>
+  select(set, stratum, model_year, a_first, age, snapshot, rel_raw, pooled_same_ages = R_pool, ratio_to_pooled) |>
+  write_csv(file.path(out_dir, "cohort_vs_pooled_yearpair_curve.csv"))
+
+p <- vs_pool |>
+  filter(model_year >= 1995, model_year <= 2022, age <= 30, !is.na(ratio_to_pooled)) |>
+  mutate(stratum = factor(stratum, levels = names(class_cols))) |>
+  ggplot(aes(age, ratio_to_pooled - 1, color = model_year, group = model_year)) +
+  geom_hline(yintercept = 0, color = "black", linewidth = 0.4) +
+  geom_line(linewidth = 0.6) +
+  facet_wrap(~ stratum, nrow = 1) +
+  scale_color_viridis_c(option = "turbo") +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Each cohort's observed survival relative to the pooled year-pair curve over the same ages",
+       subtitle = "0% = the cohort kept the share the pooled curve implies from its first observed age. Each line starts at 0% where the cohort is first seen.",
+       x = "Age", y = "Cohort survival / pooled-curve survival - 1", color = "Model year") +
+  theme_co + theme(legend.key.width = unit(1.5, "cm"))
+save_png(p, "fig14_cohort_vs_pooled_curve.png", 11, 5)
+```
+
+```{r vs-pooled-table}
+vs_pool |>
+  filter(stratum == "All vehicles", snapshot == "2025Q4", model_year %in% seq(1995, 2021, 2)) |>
+  transmute(`Model year` = model_year, `First seen at age` = a_first, `Age in 2025` = age,
+            `Observed share kept since first seen` = pct(rel_raw),
+            `Pooled curve, same ages` = pct(R_pool / R_pool_first),
+            `Difference (pts)` = round(100 * (rel_raw - R_pool / R_pool_first), 1)) |>
+  knitr::kable(caption = "All vehicles: share of each cohort's first observed count still registered at year-end 2025, against what the pooled year-pair curve gives over the same ages.")
+```
+
+# 8. "Survival from new" for cohorts first seen when already old
+
+A cohort first seen at age *a*~0~ has an observed conditional curve *N*(*a*)/*N*(*a*~0~). To place it on the "from new" scale it is multiplied by a reference survival to age *a*~0~. Three references are compared, all pooled year-pair curves built from bridged steps:
+
+- the first pair only (2014/15). This equals chaining cohort to cohort: each unobserved early step is taken from the next-younger model year in the earliest pair, the closest observation in time;
+- the first three pairs (2014/15 to 2016/17), used for the figures because it does not rest on one pair of files;
+- all eleven pairs.
+
+The reference stands in for years before 2014 that the data do not cover (including the 2008-09 recession and the 2009 scrappage programme), so the level of these curves is an assumption. The shape after the first observed age is data.
+
+```{r from-new}
+#| fig-width: 11
+#| fig-height: 4.8
+targets <- c(10, 15, 20, 25)
+from_new <- curves |>
+  filter(set %in% c("All", "Class"), stratum != "All LDV", age %in% targets, !is.na(S_bridged)) |>
+  mutate(target = paste("to age", age),
+         basis = if_else(truncated, "partly modelled (reference curve to first observed age)", "observed from age 1"))
+from_new |>
+  select(set, stratum, model_year, age, a_first, basis, S_first_three = S_bridged, S_lo, S_hi,
+         R_first_pair, R_first_three, R_all_pairs, rel_raw, rel_bridged) |>
+  write_csv(file.path(out_dir, "survival_from_new_by_vintage.csv"))
+
+p <- from_new |>
+  mutate(stratum = factor(stratum, levels = names(class_cols))) |>
+  ggplot(aes(model_year, S_bridged, color = stratum)) +
+  geom_linerange(aes(ymin = S_lo, ymax = S_hi), linewidth = 0.4, position = position_dodge(width = 0.5)) +
+  geom_line(linewidth = 0.5, position = position_dodge(width = 0.5)) +
+  geom_point(aes(shape = basis), size = 1.6, fill = "white", position = position_dodge(width = 0.5)) +
+  facet_wrap(~ target, nrow = 1, scales = "free") +
+  scale_x_continuous(breaks = scales::breaks_width(3)) +
+  scale_color_manual(values = class_cols) +
+  scale_shape_manual(values = c(`observed from age 1` = 16, `partly modelled (reference curve to first observed age)` = 21)) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Share of the age-1 count still registered at ages 10, 15, 20 and 25, by model year",
+       subtitle = "Vertical bars: range across the three reference curves",
+       x = "Model year", y = "Survival from age 1", color = NULL, shape = NULL) +
+  theme_co + guides(shape = guide_legend(nrow = 2), color = guide_legend(nrow = 1)) + theme(legend.box = "vertical")
+save_png(p, "fig15_survival_from_new_by_vintage.png", 11, 4.8)
+```
+
+```{r anchor-table}
+anchor_wide |>
+  filter(stratum == "All vehicles", age %in% c(2, 5, 8, 10, 12, 15, 20)) |>
+  transmute(`Reference survival from age 1 to age` = age, `First pair (2014/15)` = pct(R_first_pair),
+            `First three pairs` = pct(R_first_three), `All pairs` = pct(R_all_pairs)) |>
+  knitr::kable(caption = "All vehicles: the level a left-truncated cohort starts from, under each reference curve.")
+```
+
+# 9. Electric vehicles: do later model years keep more of their fleet?
+
+This section uses the class × powertrain files, in which the powertrain label moves between file vintages, so each result is shown as observed and bridged. Section 10 repeats the comparison on the make/model panel with one powertrain per model; where the two differ, the panel numbers are the ones quoted in the findings. What only this section can give is the comparison within a vehicle class.
+
+```{r ev-retention}
+#| fig-width: 11
+#| fig-height: 5
+ev_ages <- c(3, 5, 7, 9)
+ev_ret <- curves |>
+  filter(stratum %in% c("BEV", "PHEV", "HEV", "ICE"), !truncated, age %in% ev_ages) |>
+  select(stratum, model_year, age, n_first, observed = S_raw, bridged = S_bridged, n_screened)
+ev_ret |> write_csv(file.path(out_dir, "ev_retention_at_fixed_ages.csv"))
+
+p <- ev_ret |>
+  pivot_longer(c(observed, bridged), names_to = "version", values_to = "S") |>
+  mutate(version = factor(version, levels = c("observed", "bridged"),
+                          labels = c("as observed", "screened steps bridged\n(partly modelled)")),
+         age = paste("at age", age)) |>
+  ggplot(aes(model_year, S, color = stratum)) +
+  geom_line(linewidth = 0.7) + geom_point(size = 1.5) +
+  facet_grid(version ~ age, scales = "free_x", space = "free_x") +
+  scale_color_manual(values = tech_cols) +
+  scale_x_continuous(breaks = seq(2013, 2023, 2)) +
+  scale_y_continuous(labels = scales::percent) +
+  coord_cartesian(ylim = c(0.6, 1.1)) +
+  labs(title = "Share of the age-1 count still registered at a fixed age, by model year and powertrain",
+       subtitle = "Model years 2013+ (observed from age 1). ICE includes hybrids.",
+       x = "Model year", y = "Share of the age-1 count", color = NULL) +
+  theme_co
+save_png(p, "fig16_ev_retention_by_model_year.png", 11, 5)
+```
+
+Most battery-electric vehicles up to model year 2020 are cars, and cars leave the fleet faster than SUVs and pickups, so the comparison is repeated within class.
+
+```{r ev-within-class}
+#| fig-width: 11
+#| fig-height: 5
+ev_cls <- curves |>
+  filter(stratum %in% c("Car BEV", "Car ICE", "SUV BEV", "SUV ICE"), !truncated, age %in% c(3, 5, 7)) |>
+  separate_wider_delim(stratum, " ", names = c("class", "powertrain")) |>
+  select(class, powertrain, model_year, age, n_first, observed = S_raw, bridged = S_bridged, n_screened)
+ev_cls |> write_csv(file.path(out_dir, "ev_retention_within_class.csv"))
+
+p <- ev_cls |>
+  pivot_longer(c(observed, bridged), names_to = "version", values_to = "S") |>
+  filter(version == "observed" | n_screened > 0) |>
+  mutate(version = factor(version, levels = c("observed", "bridged"),
+                          labels = c("as observed", "screened steps bridged (partly modelled)")),
+         age = paste("at age", age)) |>
+  ggplot(aes(model_year, S, color = powertrain, linetype = version, shape = version)) +
+  geom_line(linewidth = 0.7) + geom_point(size = 1.5) +
+  facet_grid(class ~ age, scales = "free_x", space = "free_x") +
+  scale_color_manual(values = tech_cols) +
+  scale_linetype_manual(values = c("solid", "dotted")) +
+  scale_shape_manual(values = c(16, 1)) +
+  scale_x_continuous(breaks = seq(2013, 2023, 2)) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Share of the age-1 count still registered at a fixed age: battery-electric against gasoline within the same class",
+       subtitle = "Model years 2013+. Battery-electric SUV cohorts reach 2,000 vehicles from model year 2016.",
+       x = "Model year", y = "Share of the age-1 count", color = NULL, linetype = NULL, shape = NULL) +
+  theme_co + theme(legend.box = "vertical")
+save_png(p, "fig16b_ev_retention_within_class.png", 11, 5)
+```
+
+```{r ev-vs-ice}
+#| fig-width: 11
+#| fig-height: 5
+# same model year, same ages, same calendar years: powertrain minus ICE
+ice_span <- vint |> filter(stratum == "ICE") |>
+  select(model_year, span, ICE_raw = S_raw, ICE_bridged = S_bridged)
+ev_vs_ice <- vint |>
+  filter(stratum %in% c("BEV", "PHEV", "HEV")) |>
+  inner_join(ice_span, by = join_by(model_year, span)) |>
+  mutate(gap_raw = S_raw - ICE_raw, gap_bridged = S_bridged - ICE_bridged)
+ev_vs_ice |>
+  select(stratum, span, model_year, window, n_start, S_raw, S_bridged, ICE_raw, ICE_bridged, gap_raw, gap_bridged, n_screened) |>
+  write_csv(file.path(out_dir, "ev_vs_ice_same_cohort_spans.csv"))
+
+p <- ev_vs_ice |>
+  filter(span %in% c("age 1 to 4", "age 3 to 6", "age 5 to 8", "age 1 to 6", "age 3 to 8")) |>
+  pivot_longer(c(gap_raw, gap_bridged), names_to = "version", values_to = "gap") |>
+  mutate(version = if_else(version == "gap_raw", "as observed", "screened steps bridged\n(partly modelled)"),
+         span = factor(span, levels = c("age 1 to 4", "age 3 to 6", "age 5 to 8", "age 1 to 6", "age 3 to 8"))) |>
+  ggplot(aes(model_year, 100 * gap, color = stratum)) +
+  geom_hline(yintercept = 0, color = "black", linewidth = 0.4) +
+  geom_line(linewidth = 0.7) + geom_point(aes(shape = n_screened > 0), size = 1.6) +
+  facet_grid(version ~ span, scales = "free_x", space = "free_x") +
+  scale_color_manual(values = tech_cols) +
+  scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 4), labels = c("no screened step in span", "screened step in span")) +
+  scale_x_continuous(breaks = seq(2012, 2022, 2), labels = \(y) paste0("'", str_sub(y, 3, 4))) +
+  coord_cartesian(ylim = c(-30, 10)) +
+  labs(title = "Survival over an age span: powertrain minus gasoline (ICE) vehicles of the same model year",
+       subtitle = "Same model year, same ages and same calendar years, so anything that hit all vehicles alike cancels",
+       x = "Model year", y = "Points of survival vs ICE", color = NULL, shape = NULL) +
+  theme_co + theme(legend.box = "vertical")
+save_png(p, "fig17_ev_vs_ice_same_cohort.png", 11, 5)
+```
+
+```{r ev-table}
+ev_vs_ice |>
+  filter(stratum == "BEV", span %in% c("age 1 to 4", "age 3 to 6", "age 3 to 8")) |>
+  transmute(span, `Model year` = model_year, Years = window, `BEVs at start` = scales::comma(n_start),
+            `BEV observed` = pct(S_raw), `BEV bridged` = pct(S_bridged), `ICE` = pct(ICE_raw),
+            `Gap observed (pts)` = round(100 * gap_raw, 1), `Gap bridged (pts)` = round(100 * gap_bridged, 1),
+            `Screened steps` = n_screened) |>
+  arrange(span, `Model year`) |>
+  knitr::kable(caption = "Battery-electric vehicles against gasoline vehicles of the same model year over the same ages.")
+```
+
+# 10. Make/model panel (15 snapshots, 2014Q4 to 2026Q2)
+
+```{r panel-setup}
+has_panel <- file.exists(panel_file)
+panel_note <- if (has_panel) {
+  fi <- file.info(panel_file)
+  paste0("The panel was found and this section was run. File as read: ", scales::comma(fi$size), " bytes, last modified ",
+         format(fi$mtime, "%Y-%m-%d %H:%M"), ".")
+} else {
+  paste("**The panel was not there when this report was rendered, so this section is empty.** To add it, put the file at the path",
+        "above and render the report again; no code changes are needed if the panel has the columns snapshot, snap_time, make,",
+        "model, model_year, powertrain, powertrain_fixed and vehicles.")
+}
+```
+
+This section runs when the national make/model panel exists at `analysis/viod/mm_panel/national_mm_panel.csv`. It repeats the method on that panel to add four things the class × powertrain files cannot give: hybrids as their own powertrain, one consistent powertrain per make/model (`powertrain_fixed`, which removes the relabelling between file vintages), the mid-2024 and quarterly 2026 snapshots, and cohorts of single models.
+
+Scope: the panel is read from the raw Experian files and covers every vehicle in them, with no class field. Its count of each model year matches the class-free "All vehicles" count of sections 2 to 9 within 0.07% at every year-end. "ICE" in the panel excludes hybrids; in sections 2 to 9 it includes them. The panel has no class coding, and the screening uses all vehicles in the panel as the fleet.
+
+`r panel_note`
+
+```{r panel-run}
+#| fig-width: 11
+#| fig-height: 8
+if (has_panel) {
+  panel <- read_csv(panel_file,
+                    col_types = cols(model_year = col_integer(), snap_time = col_double(),
+                                     vehicles = col_double(), .default = col_character())) |>
+    filter(!is.na(model_year), vehicles > 0)
+
+  pt_levels <- c("BEV", "PHEV", "HEV", "ICE")
+  # make and model are upper-case and harmonised in the panel; the patterns allow for spelling variants
+  # a model cohort is a make/model within one fixed powertrain (the RAV4, Camry and
+  # Prius names each cover more than one powertrain)
+  model_picks <- tribble(
+    ~label,                          ~make_rx,    ~model_rx,              ~pt,
+    "Nissan Leaf (BEV)",             "^NISSAN$",  "^LEAF$",               "BEV",
+    "Tesla Model S (BEV)",           "^TESLA$",   "^MODEL ?S$",           "BEV",
+    "Tesla Model 3 (BEV)",           "^TESLA$",   "^MODEL ?3$",           "BEV",
+    "Chevrolet Bolt (BEV)",          "^CHEV",     "^BOLT( EV| EUV)?$",    "BEV",
+    "Chevrolet Volt (PHEV)",         "^CHEV",     "^VOLT$",               "PHEV",
+    "Toyota Prius plug-in (PHEV)",   "^TOYOTA$",  "^PRIUS$",              "PHEV",
+    "Toyota Prius (HEV)",            "^TOYOTA$",  "^PRIUS$",              "HEV",
+    "Toyota RAV4 (HEV)",             "^TOYOTA$",  "^RAV ?4$",             "HEV",
+    "Toyota Camry (HEV)",            "^TOYOTA$",  "^CAMRY$",              "HEV",
+    "Toyota RAV4 (ICE)",             "^TOYOTA$",  "^RAV ?4$",             "ICE",
+    "Toyota Camry (ICE)",            "^TOYOTA$",  "^CAMRY$",              "ICE",
+    "Honda Civic (ICE)",             "^HONDA$",   "^CIVIC$",              "ICE",
+    "Honda Accord (ICE)",            "^HONDA$",   "^ACCORD$",             "ICE",
+    "Honda CR-V (ICE)",              "^HONDA$",   "^CR-?V$",              "ICE",
+    "Ford F-150 (ICE)",              "^FORD$",    "^F-? ?150$",           "ICE",
+    "Chevrolet Silverado 1500 (ICE)", "^CHEV",    "^SILVERADO 1500$",     "ICE")
+  model_map <- panel |>
+    summarise(vehicles_all_snapshots = sum(vehicles), .by = c(make, model, powertrain_fixed)) |>
+    cross_join(model_picks) |>
+    filter(str_detect(make, make_rx), str_detect(model, model_rx), powertrain_fixed == pt) |>
+    select(label, make, model, powertrain_fixed, vehicles_all_snapshots)
+  model_map |> write_csv(file.path(out_dir, "panel_model_matches.csv"))
+
+  parent_p <- "All vehicles (panel)"
+  counts_p <- bind_rows(
+    panel |> mutate(set = "Panel all", stratum = parent_p),
+    panel |> filter(powertrain_fixed %in% pt_levels) |>
+      mutate(set = "Panel powertrain, fixed", stratum = paste(powertrain_fixed, "fixed")),
+    panel |> filter(powertrain %in% pt_levels) |>
+      mutate(set = "Panel powertrain, as labelled", stratum = paste(powertrain, "as labelled")),
+    panel |> inner_join(model_map |> distinct(label, make, model, powertrain_fixed),
+                        by = join_by(make, model, powertrain_fixed)) |>
+      mutate(set = "Make/model", stratum = label)
+  ) |>
+    summarise(n = sum(vehicles), .by = c(set, stratum, snapshot, snap_time, model_year)) |>
+    complete_counts() |>
+    filter(model_year >= my_min)
+
+  # is the 2021-2022 undercount of old model years in this panel too?
+  dip_p <- make_steps(counts_p |> filter(stratum == parent_p, model_year %in% 1996:2006)) |>
+    filter(snap0 %in% c("2019Q4", "2020Q4", "2021Q4", "2022Q4")) |>
+    select(model_year, pair, ratio)
+  dip_p |> write_csv(file.path(out_dir, "panel_old_cohort_dip_check.csv"))
+
+  steps_p <- make_steps(counts_p) |>
+    screen_steps(parent_p) |>
+    bridge_steps(parent_p) |>
+    mutate(shock = NA_real_)
+  built_p <- build_curves(steps_p)
+  curves_p <- built_p$curves
+
+  counts_p |> write_csv(file.path(out_dir, "panel_cohort_counts_by_snapshot.csv"))
+  steps_p |>
+    transmute(set, stratum, model_year, pair, dt, age0, age1, n0, n1, annual_survival = s_ann,
+              rise = f_rise, vs_neighbours = f_nb, vs_fleet = f_rel, vanished = f_gone, bridged = screened,
+              bridged_annual_survival = if_else(screened, exp(-h_bridge), NA_real_)) |>
+    write_csv(file.path(out_dir, "panel_annual_survival_surface.csv"))
+  curves_p |> write_csv(file.path(out_dir, "panel_cohort_survival_curves.csv"))
+
+  fixed_strata <- paste(pt_levels, "fixed"); lab_strata <- paste(pt_levels, "as labelled")
+  p1 <- plot_curves(lab_strata, c(2011, 2025), 14, "Powertrain as labelled in each file, as observed", "S_raw",
+                    label_every = 1, ncol = 4, cur = curves_p, anc = built_p$anchors) +
+    coord_cartesian(ylim = c(0.5, 1.3))
+  p2 <- plot_curves(fixed_strata, c(2011, 2025), 14, "One powertrain per make/model, as observed", "S_raw",
+                    label_every = 1, ncol = 4, cur = curves_p, anc = built_p$anchors) +
+    coord_cartesian(ylim = c(0.5, 1.05)) + theme(legend.position = "none")
+  p <- p1 / p2 + plot_annotation(title = "Make/model panel: cohort survival by model year and powertrain",
+                                 caption = cap_curves, theme = theme_co)
+  print(save_png(p, "fig18_panel_curves_by_powertrain.png", 11, 8))
+}
+```
+
+```{r panel-screen}
+if (has_panel) {
+  steps_p |>
+    filter(elig, set != "Make/model") |>
+    summarise(`cohort steps` = n(), screened = sum(screened), rises = sum(f_rise),
+              `share of vehicles in screened steps` = pct(sum(n0[screened]) / sum(n0)), .by = c(set, stratum)) |>
+    knitr::kable(caption = "Make/model panel: screened cohort steps with the powertrain as labelled in each file and with one powertrain per make/model.")
+}
+```
+
+```{r panel-model-names}
+if (has_panel) {
+  model_map |>
+    mutate(vehicles_all_snapshots = scales::comma(vehicles_all_snapshots)) |>
+    knitr::kable(caption = "Panel make/model names matched to each model cohort.")
+}
+```
+
+```{r panel-models}
+#| fig-width: 11
+#| fig-height: 10.5
+if (has_panel) {
+  labels_found <- intersect(model_picks$label, unique(curves_p$stratum))
+  p <- plot_curves(labels_found, c(2008, 2025), 16, "Make/model panel: cohort survival by model year, selected models",
+                   "S_raw", label_every = 2, ncol = 4, cur = curves_p, anc = built_p$anchors) +
+    coord_cartesian(ylim = c(0.4, 1.1)) + labs(caption = cap_curves)
+  print(save_png(p, "fig19_panel_curves_by_model.png", 11, 10.5))
+}
+```
+
+```{r panel-ev}
+#| fig-width: 11
+#| fig-height: 4.5
+if (has_panel) {
+  ret_p <- curves_p |>
+    filter(set != "Panel powertrain, as labelled", !truncated, age %in% c(3, 5, 7, 9, 11)) |>
+    select(set, stratum, model_year, age, n_first, observed = S_raw, bridged = S_bridged, n_screened)
+  ret_p |> write_csv(file.path(out_dir, "panel_retention_at_fixed_ages.csv"))
+
+  p <- ret_p |>
+    filter(set == "Panel powertrain, fixed", age <= 9) |>
+    mutate(stratum = str_remove(stratum, " fixed"), age = paste("at age", age)) |>
+    ggplot(aes(model_year, observed, color = stratum)) +
+    geom_line(linewidth = 0.7) + geom_point(aes(shape = n_screened > 0), size = 1.6) +
+    facet_grid(. ~ age, scales = "free_x", space = "free_x") +
+    scale_color_manual(values = tech_cols) +
+    scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 4), labels = c("no screened step", "screened step before this age")) +
+    scale_x_continuous(breaks = seq(2013, 2023, 2)) +
+    scale_y_continuous(labels = scales::percent) +
+    coord_cartesian(ylim = c(0.65, 1.02)) +
+    labs(title = "Make/model panel: share of the age-1 count still registered at a fixed age, by model year",
+         subtitle = "One powertrain per make/model; counts as observed. Plug-in hybrid model years 2013 and 2014 are off the scale (their counts rise 52 to 62% in 2015/16).",
+         x = "Model year", y = "Share of the age-1 count", color = NULL, shape = NULL) +
+    theme_co + theme(legend.box = "vertical")
+  print(save_png(p, "fig20_panel_retention_by_model_year.png", 11, 4.5))
+
+  spans_p <- span_survival(steps_p |> filter(set != "Panel powertrain, as labelled"), spans_ev) |>
+    mutate(window = paste0(t_from - 1, "-", str_sub(t_to - 1, 3, 4)))
+  ice_p <- spans_p |> filter(stratum == "ICE fixed") |> select(model_year, span, ICE_raw = S_raw, ICE_bridged = S_bridged)
+  ev_ice_p <- spans_p |>
+    filter(stratum != "ICE fixed") |>
+    inner_join(ice_p, by = join_by(model_year, span)) |>
+    mutate(gap_raw = S_raw - ICE_raw, gap_bridged = S_bridged - ICE_bridged)
+  ev_ice_p |>
+    select(set, stratum, span, model_year, window, n_start, S_raw, S_bridged, ICE_raw, gap_raw, gap_bridged, n_screened) |>
+    write_csv(file.path(out_dir, "panel_vs_ice_same_cohort_spans.csv"))
+  ev_ice_p |>
+    filter(stratum %in% c("BEV fixed", "HEV fixed", "PHEV fixed"), span %in% c("age 1 to 4", "age 3 to 8")) |>
+    transmute(Powertrain = str_remove(stratum, " fixed"), span, `Model year` = model_year, Years = window,
+              `At start` = scales::comma(n_start), Observed = pct(S_raw), ICE = pct(ICE_raw),
+              `Gap (pts)` = round(100 * gap_raw, 1), `Screened steps` = n_screened) |>
+    arrange(Powertrain, span, `Model year`) |>
+    knitr::kable(caption = "Make/model panel: survival over an age span against gasoline (non-hybrid) vehicles of the same model year.")
+}
+```
+
+```{r panel-bev-models}
+if (has_panel) {
+  # which battery-electric models lie behind the 2017/18 and 2018/19 drops?
+  bev_models <- panel |>
+    filter(powertrain_fixed == "BEV", model_year %in% 2013:2016,
+           snapshot %in% c("2016Q4", "2017Q4", "2018Q4", "2019Q4")) |>
+    summarise(n = sum(vehicles), .by = c(make, model, model_year, snapshot)) |>
+    pivot_wider(names_from = snapshot, values_from = n, values_fill = 0) |>
+    filter(`2017Q4` >= 1500) |>
+    mutate(change_2017_18 = `2018Q4` / `2017Q4` - 1, change_2018_19 = `2019Q4` / `2018Q4` - 1) |>
+    arrange(model_year, desc(`2017Q4`))
+  bev_models |> write_csv(file.path(out_dir, "panel_bev_models_2017_2019.csv"))
+  bev_models |>
+    transmute(`Model year` = model_year, Make = make, Model = model, `Count, year-end 2017` = scales::comma(`2017Q4`),
+              `Change 2017/18` = pct(change_2017_18), `Change 2018/19` = pct(change_2018_19)) |>
+    knitr::kable(caption = "Make/model panel: battery-electric models of model years 2013 to 2016 with at least 1,500 vehicles at year-end 2017, and the change in their count over the next two years.")
+}
+```
+
+```{r panel-quarters}
+if (has_panel) {
+  # the unevenly spaced end of the panel, annualised
+  late <- steps_p |>
+    filter(set == "Panel powertrain, fixed", t0 >= 2024 - 1e-9, age0 >= 2, age0 < 9, n0 >= min_n) |>
+    summarise(annual_survival = (sum(n1) / sum(n0))^(1 / first(dt)), years = first(dt), vehicles = sum(n0),
+              .by = c(stratum, pair, t0)) |>
+    arrange(stratum, t0)
+  late |> write_csv(file.path(out_dir, "panel_late_pairs_annualised.csv"))
+  late |>
+    mutate(annual_survival = pct(annual_survival), stratum = str_remove(stratum, " fixed"),
+           pair = paste0(pair, " (", years, " yr)")) |>
+    select(stratum, pair, annual_survival) |>
+    pivot_wider(names_from = pair, values_from = annual_survival) |>
+    knitr::kable(caption = "Make/model panel: annualised survival of cohorts aged 2 to 8, for each pair of snapshots from year-end 2023. A quarter-long step multiplies any noise or seasonal pattern by four when annualised.")
+}
+```
+
+# 11. What can and cannot be concluded
+
+**Measured.** Every "as observed" number is a ratio of national counts of one model year in one stratum at two snapshots. The differences between classes, the closeness of the 2013+ cohorts to the pooled curve, the calendar-year swings, and the retention of battery-electric vehicles by model year and by model in the panel are read directly from counts.
+
+**Modelled.** Three things are not pure counts, and each is marked where it appears:
+
+- *Bridged* steps replace a screened jump with an expected loss. The as-observed and bridged versions bracket the answer when the cause of a jump is unknown. In the class × powertrain files the bracket for battery-electric model years 2014, 2015 and 2017 is wide (for example 68 to 84% left at age 7 for model year 2014). The panel narrows it: the 2020/21 drop was relabelling and the 2017/18 drop was not, which puts model year 2014 at 78%.
+- *Survival from new* for model years before 2013 starts from a reference curve up to the age the cohort had in 2014. The three references differ by up to 4 points at age 10 and 3 points at age 15, and all of them use survival seen after 2014 to stand in for years before 2014.
+- The *calendar-year departures removed* series depends on the age-period-cohort model and on the convention that calendar-year effects have no trend.
+
+**Not identified.** A steady trend across model years cannot be told apart from a steady trend across calendar years. The higher survival of later cohorts at ages 10 and over can be read either way: vehicles built after about 2004 last longer, or fewer old vehicles of any vintage left the fleet in 2019 to 2025 than in 2014 to 2019. Evidence from outside these counts (for example odometer or scrappage records by vintage) would be needed to choose.
+
+**Calendar-year swings may be file effects.** In proportion to the usual loss rate, the 2023/24 and 2024/25 swings are the same size at ages 2 to 8 as at ages 15 to 21. A real economic event would be expected to act differently on a three-year-old and an eighteen-year-old vehicle; a change in how or when registrations enter or leave the file would not. The raw files from 2023 on also have a different layout from those to 2022 (48 columns against 29), so a change of extract is possible. Whether the two swings are changes in the fleet or in the file cannot be decided from the counts. A separate piece of work (`analysis/viod/decomp_2024Q4_2025Q4/`) looks at the 2024/25 pair by state and owner type.
+
+**Class coding.** The class-based results rest on the repaired 2014 to 2022 files (section 4). The repair assigns classes by make/model name, so it is only as good as the match between names in the older and the newer files. In model families that the 2023 file splits across classes, 0.2 to 0.4 million vehicles a year keep their original class. "All vehicles" does not depend on class but includes class 2b and the excluded types (about 7% of vehicles).
+
+**Net change only.** A cohort's count falls through scrappage and export and rises through imports, late first registrations and returns to registration. Pickups show that the inflows are not zero. Survival here means the net share still registered in the United States.
+
+**Powertrain labels.** In the class × powertrain files the powertrain comes from each vintage's own fuel coding, and vehicles move between the battery-electric, plug-in and hybrid labels in 2015/16 and 2020/21. The panel's one powertrain per make/model removes the 2020/21 moves. It does not remove the 2015/16 move between hybrid and plug-in hybrid for model years 2012 to 2014, where one model name covers both.
+
+**Scope of the panel.** The panel has no class field, so its gasoline stratum includes heavier trucks and other vehicle types, and comparisons with gasoline in section 10 are not class-matched. The within-class comparison in section 9 uses the class × powertrain files and so depends on their powertrain labels (battery-electric cohorts from model year 2018 on have no screened step there).
+
+**Small cohorts.** Battery-electric cohorts before model year 2017 have 9,000 to 85,000 vehicles and a handful of models, so a vintage difference there is also a model-mix difference, as the Leaf and Model S show.

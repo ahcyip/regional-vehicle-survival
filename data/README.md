@@ -43,9 +43,58 @@ These are large and/or restricted and live outside the repo:
 | File pattern | What it is | Where it's expected |
 |--------------|-----------|---------------------|
 | `exp_<year>_stock_interim.csv` (2014–2025) | Annual Experian Vehicles-in-Operation (VIO) snapshots: stock by state × vehicle type × model year. | Local path `from eagle/experian/` (set the `directory` / path variable near the top of `survival.qmd` Phase 1). |
+| `exp_2024_stock_interim_alt_file.csv` | Year-end 2024 replacement built from the second zip-level 2024 Q4 file (with make and model; the Velocity 2024Q4 snapshot), used when `snapshot_2024 <- "alt_file"` in `survival.qmd` (the default since 2026-12-08). Whole vehicles, valid at county level. | Same local folder; built by `kestrel/velocity_2024q4_6_interim_from_alt_file.R`. |
+| `exp_2024_stock_interim_velocity.csv` | Earlier year-end 2024 replacement, estimated from the Experian Velocity 2024Q4 extract (no make or model), used when `snapshot_2024 <- "velocity"`. Counts are estimates (not whole numbers); valid at state level. | Same local folder; built by `kestrel/velocity_2024q4_1_crosstab.R` and `kestrel/velocity_2024q4_2_build.R`. |
 
 To reproduce the analysis you need the Experian interim CSVs on your machine and the
 path variable in `survival.qmd` pointed at them.
+
+## Vehicle scope versus the ADOPT trends explorer (2026-12-09)
+
+This survival analysis and the sibling ADOPT attribute trends explorer use
+**different** rules to identify their light-duty populations.
+
+Survival preparation uses the make/model dictionary
+`segment_make_model_full_dictionary_2026.csv` (`YipTEMPOClass`, in the external
+`tempo-data/preprocessing/ldv-experian/` checkout), with
+[`raw/class_name_overrides.csv`](raw/class_name_overrides.csv) applied by name
+and, where specified, model year. See the
+[2024 alternative-file preparation](../kestrel/velocity_2024q4_6_interim_from_alt_file.R)
+and [repairs to other interim files](../kestrel/rename_fix_apply.R).
+Older interim files also have dictionary/class repairs.
+[`survival.qmd`](../survival.qmd) maps `Compact` and `Midsize` to Car,
+`SUV` to SUV, and `Pickup` to Pickup. Other classes, including `CLT_2b`,
+`exclude`, and unmatched values, have no `VehicleClass` and are omitted by
+analyses requiring a nonmissing analysis class. They can still exist in the
+interim stock files. Renamed-model repairs address classification consistency
+across snapshots; this is not a fresh per-record GVWR cutoff.
+
+In contrast, ADOPT's `experian-msrp/03_join_msrp_attributes.R` derives a
+`heavy_duty` flag primarily from GVWR/GVW information (generally Class 2b+,
+above 8,500 lb), with a model-name fallback when the class is unknown.
+Strong EPA matches with GVWR <=10,000 lb are exempted; the implementation
+also treats missing GVWR as zero for that exemption. ADOPT's
+`10_trends_explorer.R` removes flagged rows before embedding data, so all
+explorer metrics, registration-share denominators and downloads exclude them.
+The master attribute CSV retains them, and this explorer filter does not
+automatically apply to other ADOPT products.
+
+| Verified model example | Survival scope | ADOPT explorer scope |
+|------------------------|----------------|----------------------|
+| Chevrolet Express 1500 | `CLT_2b`: excluded | Retains 14 attribute rows |
+| GMC Savana 1500 | Override to `CLT_2b`: excluded (dictionary alone says Pickup) | Retains 3 rows |
+| Ford E150 Vans | `CLT_2b`: excluded | Retains 23 rows, excludes 2 |
+| Dodge B150 Ram Van | SUV: retained | Retained |
+| F-150 Lightning / Rivian R1S | Pickup / SUV: retained | Retained |
+
+Examples reflect the local inputs inspected on 2026-12-09, not universal
+rules for all vintages. Neither the model-family dictionary nor ADOPT's flag
+should be treated as an interchangeable regulatory definition. Aligning the
+populations would require a dictionary-plus-overrides crosswalk and discrepancy
+audit, not ad hoc model-name patches. This note does not change either pipeline.
+
+See the [ADOPT comparison notes](../../adopt/adopt-validation/experian-msrp/README.md#heavy-duty-scope-versus-the-survival-analysis-2026-12-09)
+in a sibling checkout for implementation details.
 
 ## Generated files (git-ignored)
 

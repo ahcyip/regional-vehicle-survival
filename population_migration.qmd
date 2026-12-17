@@ -47,6 +47,9 @@ surv_data_dir <- here::here("data")
 rel_out_dir   <- file.path("est net flows", "population")
 out_dir       <- here::here(rel_out_dir)
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+# the Sankey PNGs are also copied to docs/figures/sankey/population
+sankey_copy_dir <- here::here("docs", "figures", "sankey", "population")
+dir.create(sankey_copy_dir, recursive = TRUE, showWarnings = FALSE)
 
 states51 <- sort(c(state.name, "District of Columbia"))
 classes  <- c("Car", "SUV", "Pickup")
@@ -497,6 +500,14 @@ vehstock <- read_csv(file.path(surv_data_dir, "state_vehtype_stock_by_year.csv")
                      show_col_types = FALSE) |>
   mutate(year = as.integer(year))
 
+# state-years with coverage breaks (survival.qmd leaves them out of national
+# survival and of every weighted-method window average)
+snapshot_2024 <- "alt_file"   # must match snapshot_2024 in survival.qmd
+coverage_breaks <- read_csv(file.path(surv_data_dir, "raw", "state_year_coverage_breaks.csv"),
+                            show_col_types = FALSE) |>
+  filter(is.na(only_with_2024_file) | only_with_2024_file == snapshot_2024) |>
+  transmute(statename = state_name, year = as.integer(year), in_break_list = TRUE)
+
 # age-mix accounting counts (survival.qmd production counts): each state's
 # age 2-8 survivors minus what national survival would leave from its own
 # year-t stock, age by age; they sum to exactly zero nationally per yearpair
@@ -512,11 +523,14 @@ veh <- read_csv(file.path(surv_data_dir, "net_imports_long.csv"),
   mutate(year = as.integer(year)) |>
   left_join(vehstock, by = join_by(year, statename, VehicleClass)) |>
   left_join(agemix, by = join_by(VehicleClass, statename, year)) |>
+  left_join(coverage_breaks, by = join_by(statename, year)) |>
   mutate(veh_cnt  = count_agemix,
          acs_year = year + 1L,
-         # survival.qmd drops TN's outlier first yearpair from weighted
-         # averages, for counts as well as rates
-         excl_tn  = statename == "Tennessee" & year == 2014)
+         # survival.qmd drops the coverage-break state-years from weighted
+         # averages, for counts as well as rates (this replaced the Tennessee
+         # 2014/15-only rule on 2026-11-24; the column keeps its old name)
+         excl_tn  = coalesce(in_break_list, FALSE)) |>
+  select(-in_break_list)
 stopifnot(!anyNA(veh$veh_cnt))
 
 net_imports_summary <- read_csv(file.path(surv_data_dir, "net_imports_summary.csv"),
@@ -665,6 +679,7 @@ save_sankey <- function(s, stem) {
   png_file  <- file.path(out_dir, paste0(stem, ".png"))
   htmlwidgets::saveWidget(s, file = html_file, selfcontained = TRUE)
   webshot2::webshot(html_file, file = png_file, vwidth = 920, vheight = 1040, delay = 1)
+  file.copy(png_file, sankey_copy_dir, overwrite = TRUE)
   invisible(png_file)
 }
 
@@ -685,10 +700,12 @@ window_info <- window_years |>
            if (nrow(flg)) paste0("; ", paste0(flg$statename, " excl. ", yp_label(flg$acs_year - 1L),
                                               collapse = ", ")) else "")
   }),
-  # vehicle averages also drop Tennessee's outlier 2014/15 (production rule)
+  # vehicle averages also drop the coverage-break state-years (production rule)
   veh_window_note = paste0(window_note,
-                           if_else(map_lgl(matched, \(m) 2014L %in% m),
-                                   "; Tennessee excl. 2014/15", "")))
+                           map_chr(matched, \(m) {
+                             b <- coverage_breaks |> filter(year %in% m)
+                             if (nrow(b)) paste0("; vehicles excl. ", paste0(b$statename, " ", yp_label(b$year), collapse = ", ")) else ""
+                           })))
 knitr::kable(window_info |> select(year_set, n_total, n_matched, veh_window_note))
 ```
 
@@ -1109,7 +1126,7 @@ Labels follow `survival.qmd`'s production hybrid:
 - **%** is Greene's national-survival-weighted net import rate, which is age-standardized.
 - **Residual Sankeys:** the count is the age-mix count minus A × net migrants. The % is the weighted rate minus A × net migrants as a share of the state's age 2-8 stock, to the whole percent.
 
-Age-mix counts sum to zero nationally in every yearpair, and so does A × net migration under (a1) and (b). Any import/export gap in these Sankeys therefore comes from state-specific exclusions: Tennessee 2014/15 (production rule) and Connecticut 2021/22 (Census-flagged ACS 2022). Under (a2), the national ratio given to 2024's suppressed in-migrant cells also adds a small gap.
+Age-mix counts sum to zero nationally in every yearpair, and so does A × net migration under (a1) and (b). Any import/export gap in these Sankeys therefore comes from state-specific exclusions: the coverage-break state-years (production rule; Tennessee 2014/15, New Mexico 2015/16 and 2016/17, Alaska 2022/23, South Dakota 2022/23 and 2023/24) and Connecticut 2021/22 (Census-flagged ACS 2022). Under (a2), the national ratio given to 2024's suppressed in-migrant cells also adds a small gap.
 
 ```{r residual-sankeys}
 # same wording as survival.qmd's production Sankeys; age-mix counts and

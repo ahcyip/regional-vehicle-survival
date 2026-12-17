@@ -27,7 +27,7 @@ Each has one row per yearpair × powertrain (`Tech`: ICEV_Gasoline, BEV, PHEV, F
 
 count~s~ = Σ~a~ (n~s,a,t+1~ − S~nat,a~ · n~s,a,t~)
 
-The comparison is within the same powertrain and class, so these counts sum to exactly zero nationally. They measure interstate movement of used EVs plus any state differences in EV scrappage, not ICE-to-EV substitution. FCEVs (about 17,000 nationally) are too few to analyze.
+The comparison is within the same powertrain and class, so these counts sum to exactly zero nationally in each yearpair. They measure interstate movement of used EVs plus any state differences in EV scrappage, not ICE-to-EV substitution. State-years whose files have coverage breaks (`data/raw/state_year_coverage_breaks.csv`, for example Alaska 2022/23) are left out of national survival by `survival.qmd` and are left out of the state flows here too, so a window average that drops one falls short of exact balance by that state's flow. FCEVs (about 17,000 nationally) are too few to analyze.
 
 The % in the Sankey labels is the count ÷ the state's age 2-8 stock of that powertrain, i.e. a crude rate. Greene's age-standardized rate isn't used here, because it needs every age cell filled, and many states have empty EV cells at some ages.
 
@@ -40,6 +40,12 @@ out_dir  <- here::here("est net flows", "ev")
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
 sankey_dir <- file.path(out_dir, "sankey")
 dir.create(sankey_dir, showWarnings = FALSE)
+# net flows and Sankeys stay in est net flows/ev; survival figures and tables go to docs/figures/ev
+fig_dir <- here::here("docs", "figures", "ev")
+dir.create(fig_dir, showWarnings = FALSE, recursive = TRUE)
+# the Sankey PNGs are also copied to docs/figures/sankey/ev
+sankey_copy_dir <- here::here("docs", "figures", "sankey", "ev")
+dir.create(sankey_copy_dir, recursive = TRUE, showWarnings = FALSE)
 
 # htmlwidgets' self-contained save needs pandoc when run under Rscript
 if (Sys.getenv("RSTUDIO_PANDOC") == "")
@@ -55,11 +61,19 @@ classes     <- c("Car", "SUV", "Pickup")
 # EV window: from 2021/22 on, pooled age 2-8 BEV survival tracks ICE
 # within a point. Earlier yearpairs carry powertrain reclassifications
 # between Experian vintages (see section 0), and EVs at ages 2-8 are few
-# before then anyway. 2022/23 is dropped as in survival.qmd's yrs_excl: its
-# registration-data spikes in VA, MD and MO (+15-28% of stock, all classes)
-# hit BEVs too (+21-43%).
-win_years <- c(2021, 2023, 2024)
-win_label <- "2021/22, 2023/24 and 2024/25 (2022/23 excluded)"
+# before then anyway.
+# 2023/24 was left out until 2026-12-09, as in survival.qmd's yrs_no2324: the
+# delivered 2024 file recorded about half the usual exits and entries, so every
+# flow that year was about half its usual size.
+# 2022/23 is back in (changed 2026-11-26). It was first dropped for jumps in
+# VA, MD and MO (+15-28% of stock); those were 13 counties counted twice in
+# the 2023-2025 input files, which survival.qmd now removes. With that and
+# the class repair, 2022/23 survival at ages 2-8 is 98.0% for BEV, PHEV and
+# ICE alike.
+# 2023/24 is back in (changed 2026-12-09): the year-end 2024 file was replaced and
+# verified, so the reason above no longer holds. c(2021, 2022, 2024) restores the old window.
+win_years <- c(2021, 2022, 2023, 2024)
+win_label <- "2021/22 to 2024/25"
 yp_label  <- \(y) paste0(y, "/", str_sub(y + 1, 3, 4))
 
 read_tech <- function(file) {
@@ -75,11 +89,23 @@ read_tech <- function(file) {
 nat <- read_tech("pipeline_national_survival_tech_14to25.csv") |> select(-statename)
 st  <- read_tech("pipeline_state_survival_tech_14to25.csv")
 
-# national = pooled states, which makes the state counts sum to zero
-pooled <- st |>
+# state-years with coverage breaks (see survival.qmd phase1-load-and-compute):
+# survival.qmd leaves them out of national survival, and the state flows in
+# section 3 leave them out too. `year` is the first year of the yearpair.
+snapshot_2024 <- "alt_file"   # must match snapshot_2024 in survival.qmd (which 2024 file the pipeline CSVs were built with)
+coverage_breaks <- read_csv(here::here("data/raw/state_year_coverage_breaks.csv"),
+                            show_col_types = FALSE) |>
+  filter(is.na(only_with_2024_file) | only_with_2024_file == snapshot_2024) |>
+  transmute(statename = state_name, year)
+st_flow <- st |> anti_join(coverage_breaks, by = join_by(statename, year))
+
+# national = pooled states without the breaks, which makes the state counts
+# sum to zero in each yearpair
+pooled <- st_flow |>
   summarise(s_t = sum(n_t), s_t1 = sum(n_t1), .by = c(year, Tech, VehicleClass, age)) |>
   inner_join(nat, by = join_by(year, Tech, VehicleClass, age))
-stopifnot(all(pooled$s_t == pooled$n_t), all(pooled$s_t1 == pooled$n_t1))
+# tolerance, not equality: the Velocity-based 2024 file holds fractional counts
+stopifnot(max(abs(pooled$s_t - pooled$n_t)) < 1e-4, max(abs(pooled$s_t1 - pooled$n_t1)) < 1e-4)
 
 theme_ev <- theme_minimal(base_size = 11) +
   theme(panel.grid.minor = element_blank(), legend.position = "top",
@@ -88,7 +114,7 @@ theme_ev <- theme_minimal(base_size = 11) +
 
 # 0. Is the powertrain label consistent across Experian vintages?
 
-The same model-year cohort should only shrink from one annual file to the next. For EVs it sometimes jumps or collapses instead. For example, model year 2012–14 PHEV cars grow 50–60% from the 2015 to the 2016 file. Model year 2011 PHEV cars fall 77%, and model year 2011–12 "PHEV SUVs" vanish, from the 2020 to the 2021 file. Those are reclassifications, not scrappage or migration, and they would masquerade as survival. Pooling ages 2-8 shows which yearpairs are affected.
+The same model-year cohort should only shrink from one annual file to the next. As first built, the files did not hold to that for EVs: model year 2012–14 PHEV cars grew 50–60% from the 2015 to the 2016 file, model year 2011 PHEV cars fell 77% and model year 2011–12 "PHEV SUVs" vanished from the 2020 to the 2021 file. Those were changes of label, not scrappage or migration. The files were repaired on 2026-12-11 (`kestrel/pt_owner_fix_apply.R`): each make, model and model year now carries one powertrain in every file, taken from the national make/model panel. Two parts of the repair are estimates: the Toyota Prius Plug-in and Ford C-Max Energi, which the 2014 and 2015 files do not tell apart from the ordinary hybrids, are counted from the 2016 file. Pooling ages 2-8 shows what is left.
 
 ```{r label-consistency}
 consistency <- nat |>
@@ -105,12 +131,12 @@ consistency |>
               filter(Tech == "BEV") |>
               transmute(Yearpair = yp_label(year), `Age 2-8 BEVs` = scales::comma(stock)),
             by = join_by(Yearpair)) |>
-  knitr::kable(caption = "National age 2-8 survival, pooled over ages, by powertrain. ⚠ = more than 2 points from ICE, which points to reclassification.")
+  knitr::kable(caption = "National age 2-8 survival, pooled over ages, by powertrain. ⚠ = more than 2 points from ICE.")
 
-consistency |> write_csv(file.path(out_dir, "label_consistency_by_yearpair.csv"))
+consistency |> write_csv(file.path(fig_dir, "label_consistency_by_yearpair.csv"))
 ```
 
-State flows below use only `r win_label`, where BEV and ICE survival agree. A durable fix for the earlier years would re-derive powertrain from a consistent VIN-level make/model/fuel crosswalk in the raw Experian files, rather than from each vintage's own fuel coding. That step would need the raw files on Eagle/Kestrel.
+State flows below use only `r win_label`. The two pairs still marked, BEVs in 2017/18 and 2018/19, are not label changes: the make/model counts show early short-range models (Nissan Leaf, Fiat 500e, Ford Focus Electric) leaving the registration files at ages 2 to 4 in those years (`cohort_survival.qmd`, `makemodel_survival.qmd`).
 
 # 1. National survival by powertrain
 
@@ -155,10 +181,10 @@ p_surv <- surv_pooled |>
        x = "Age in year t", y = "Annual survival", color = NULL) +
   theme_ev
 p_surv
-ggsave(file.path(out_dir, "national_survival_by_powertrain.png"), p_surv, width = 10, height = 4.5, dpi = 150)
+ggsave(file.path(fig_dir, "national_survival_by_powertrain.png"), p_surv, width = 10, height = 4.5, dpi = 150)
 
 surv_pooled |>
-  write_csv(file.path(out_dir, "national_survival_by_powertrain.csv"))
+  write_csv(file.path(fig_dir, "national_survival_by_powertrain.csv"))
 ```
 
 ```{r national-cumulative}
@@ -184,7 +210,7 @@ p_cum <- cum_surv |>
        x = "Age reached", y = "Share of age-1 vehicles still registered", color = NULL) +
   theme_ev
 p_cum
-ggsave(file.path(out_dir, "national_cumulative_survival_by_powertrain.png"), p_cum, width = 7, height = 4.5, dpi = 150)
+ggsave(file.path(fig_dir, "national_cumulative_survival_by_powertrain.png"), p_cum, width = 7, height = 4.5, dpi = 150)
 ```
 
 ```{r national-by-yearpair}
@@ -206,7 +232,7 @@ p_yp <- nat_ldv |>
        x = "Yearpair", y = "Annual survival", color = NULL) +
   theme_ev
 p_yp
-ggsave(file.path(out_dir, "national_survival_by_yearpair.png"), p_yp, width = 10, height = 4.5, dpi = 150)
+ggsave(file.path(fig_dir, "national_survival_by_yearpair.png"), p_yp, width = 10, height = 4.5, dpi = 150)
 ```
 
 # 2. Are there enough EVs for state estimates?
@@ -261,7 +287,7 @@ nat_s <- nat |>
 
 # age-mix accounting per class (national survival of the same powertrain and
 # class), then summed over classes so the light-duty totals still net to zero
-flows_class <- st |>
+flows_class <- st_flow |>
   filter(age >= 2, age <= 8) |>
   inner_join(nat_s, by = join_by(year, Tech, VehicleClass, age)) |>
   summarise(count = sum(n_t1 - S_nat * n_t), stock = sum(n_t),
@@ -422,6 +448,7 @@ save_sankey <- function(s, stem) {
   png_file  <- file.path(sankey_dir, paste0(stem, ".png"))
   htmlwidgets::saveWidget(s, file = html_file, selfcontained = TRUE)
   webshot2::webshot(html_file, file = png_file, vwidth = 920, vheight = 1080, delay = 1)
+  file.copy(png_file, sankey_copy_dir, overwrite = TRUE)
   invisible(png_file)
 }
 
@@ -451,8 +478,8 @@ if (render_sankeys) {
       paste0("Net Export and Import of used BEVs, yearpair ", yp_label(y),
              " (age 2-8 light-duty vehicles)"),
       label_note,
-      extra_note = if (y == 2022)
-        "2022/23 carries the registration-data spikes in Virginia, Maryland and Missouri, so it is left out of the window averages.")
+      extra_note = if (y == 2023 && !2023 %in% win_years)
+        "2023/24 is left out of the window averages.")
     save_sankey(s, paste0("sankey_bev_", y, "_", y + 1))
   }
 }
@@ -467,7 +494,8 @@ if (render_sankeys) {
 # Caveats
 
 - **Small cells.** Most states have only a few thousand age 2-8 BEVs, so single-year state rates are noisy. The window averages are more reliable, and so are the larger states (see section 2).
-- **Powertrain reclassification between vintages** (section 0). This affects BEV survival in 2017/18 and 2020/21 and PHEV survival in several yearpairs, so the PHEV results here are less reliable than the BEV ones.
+- **Powertrain labels** (section 0). The files carry one powertrain per make, model and model year since the 2026-12-11 repair. PHEV counts for model years 2012 to 2015 in the 2014 and 2015 files include an estimate (Prius Plug-in and C-Max Energi, about 54,000 and 65,000 vehicles), which lies outside the window used for state flows. The BMW i3 is counted as battery-electric in every file, with or without the range extender.
+- **Window.** The averages use `r win_label`. Other choices give the same picture: with 2021/22 and 2024/25 only, without 2023/24, or with 2020/21 added, the Spearman correlation of state BEV rates with this window is 0.96 to 0.99 (checked 2026-12-09), and the same states lead in each. Coverage-break state-years in the window (Alaska and South Dakota 2022/23; South Dakota, Mississippi and Rhode Island 2024/25) are left out of those states' averages.
 - **A young, changing fleet.** Age 2-8 BEVs in 2021/22 were model years 2013–2019, while in 2024/25 they are model years 2016–2022. National EV survival is therefore still changing year to year (section 1), and each yearpair's state flows are measured against that year's own national EV survival.
 - **Registration practices.** Lease returns, manufacturer buybacks and fleet disposals move EVs in bulk, and these show up here as state net flows. An owner-type split (`fleet_sep`) could separate them.
 - **Ages 0-1 are excluded,** as in the vehicle Sankeys. New EVs delivered in one state and registered in another are therefore not counted.

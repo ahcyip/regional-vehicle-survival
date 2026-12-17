@@ -35,6 +35,9 @@ data_dir   <- here::here("data")
 out_dir    <- here::here("est net flows", "by_year")
 sankey_dir <- file.path(out_dir, "sankey")
 dir.create(sankey_dir, recursive = TRUE, showWarnings = FALSE)
+# the Sankey PNGs are also copied to docs/figures/sankey/by_year
+sankey_copy_dir <- here::here("docs", "figures", "sankey", "by_year")
+dir.create(sankey_copy_dir, recursive = TRUE, showWarnings = FALSE)
 
 # FALSE skips re-drawing the ~80 Sankey HTML/PNG files (one headless-Chrome
 # screenshot each) and reuses whatever PNGs are already on disk
@@ -93,17 +96,27 @@ theme_nb <- theme_minimal(base_size = 10) +
 stock <- read_csv(file.path(data_dir, "state_vehtype_stock_by_year.csv"),
                   show_col_types = FALSE)
 
+# state-years with coverage breaks: survival.qmd leaves them out of national
+# survival and of every weighted-method window average (this replaced the
+# Tennessee 2014/15-only rule on 2026-11-24)
+snapshot_2024 <- "alt_file"   # must match snapshot_2024 in survival.qmd
+coverage_breaks <- read_csv(file.path(data_dir, "raw", "state_year_coverage_breaks.csv"),
+                            show_col_types = FALSE) |>
+  filter(is.na(only_with_2024_file) | only_with_2024_file == snapshot_2024) |>
+  transmute(statename = state_name, year = as.integer(year), in_break_list = TRUE)
+
 rates <- read_csv(file.path(data_dir, "net_imports_long.csv"),
                   show_col_types = FALSE) |>
   filter(method == "old") |>
+  mutate(year = as.integer(year)) |>
+  left_join(coverage_breaks, by = join_by(statename, year)) |>
   left_join(stock, by = join_by(year, statename, VehicleClass)) |>
   transmute(VehicleClass, statename,
             year = as.integer(year), yearpair = yp_label(year),
             rate = value, stock, count = value * stock, n_ages_used,
             excluded_from_yrs_excl = year %in% excl_years,
-            # the workbook (and every window average) drops Tennessee's
-            # first yearpair from the weighted-method averages
-            tn_outlier = statename == "Tennessee" & year == 2014)
+            # every window average drops the coverage-break state-years
+            coverage_break = coalesce(in_break_list, FALSE))
 
 stopifnot(nrow(rates) == 3 * 51 * 11, !anyNA(rates$stock))
 
@@ -112,12 +125,12 @@ win_avg <- read_csv(file.path(data_dir, "net_imports_summary.csv"),
   filter(method == "old") |>
   select(VehicleClass, statename, year_set, Average, Average_stock)
 
-# the window averages are plain means of these per-year rates (TN 2014/15
-# excluded), so the per-year view below is a decomposition of exactly the
+# the window averages are plain means of these per-year rates (coverage-break
+# state-years excluded), so the per-year view below is a decomposition of exactly the
 # numbers the averaged Sankeys use
 win_check <- imap(year_sets, \(yrs, nm) {
   rates |>
-    filter(year %in% yrs, !tn_outlier) |>
+    filter(year %in% yrs, !coverage_break) |>
     summarise(avg = mean(rate, na.rm = TRUE), .by = c(VehicleClass, statename)) |>
     mutate(year_set = nm)
 }) |>
@@ -190,7 +203,7 @@ plot_geo_rates <- function(vc) {
     coord_cartesian(ylim = ylim_rate) +
     labs(title = paste0(vc, "s: net import rate by yearpair, each state (national-survival weights)"),
          subtitle = paste0("Share of the state's own age 2-8 stock per year; negative = net export. ",
-                           "Shaded: 2020/21 and 2022/23. Tennessee 2014/15 is the known outlier the averages exclude."),
+                           "Shaded: 2020/21 and 2022/23. Coverage-break state-years (e.g. Tennessee 2014/15, Alaska 2022/23) are left out of the averages."),
          x = "Yearpair", y = "Net import rate") +
     theme_nb +
     theme(strip.text = element_text(size = 7.5),
@@ -210,7 +223,7 @@ for (vc in classes) {
 
 ## Measures
 
-Per state × class, over all 11 yearpairs (10 for Tennessee, whose 2014/15 is excluded as in the window averages; 10 for DC Pickup, whose 2016/17 is `NA`):
+Per state × class, over all 11 yearpairs (fewer for states with coverage-break state-years, which are excluded as in the window averages: Tennessee 2014/15, New Mexico 2015/16 and 2016/17, Alaska 2022/23, South Dakota 2022/23 to 2024/25, Rhode Island 2024/25; 10 for DC Pickup, whose 2016/17 is `NA`):
 
 - **Spread:** SD and CV (SD / |mean|).
 - **Single-yearpair spikes:** a yearpair at least 3.5 robust SDs (MAD) *and* at least 3 percentage points from the state's median. A spike matters for the average if dropping the spikes moves the all-years average by ≥ 0.5 pp, which is enough to change a whole-percent Sankey label.
@@ -228,7 +241,7 @@ trend_pp <- 0.01   # trend moves the rate by >= 1 pp over 10 years
 sign_min <- 0.8    # role holds in >= 80% of yearpairs
 
 stab_input <- rates |>
-  filter(!tn_outlier, !is.na(rate)) |>
+  filter(!coverage_break, !is.na(rate)) |>
   mutate(med   = median(rate),
          z     = (rate - med) / mad(rate),
          spike = abs(z) > spike_z & abs(rate - med) >= spike_pp,
@@ -329,13 +342,13 @@ heat_years <- rates |>
   left_join(select(stab_input, VehicleClass, statename, year, spike),
             by = join_by(VehicleClass, statename, year)) |>
   transmute(VehicleClass, statename, column = yearpair, rate,
-            spike = coalesce(spike, FALSE), tn_outlier)
+            spike = coalesce(spike, FALSE), coverage_break)
 
 heat_avgs <- win_avg |>
   filter(year_set %in% c("yrs_all", "yrs_excl")) |>
   transmute(VehicleClass, statename,
             column = if_else(year_set == "yrs_all", "avg all", "avg excl"),
-            rate = Average, spike = FALSE, tn_outlier = FALSE)
+            rate = Average, spike = FALSE, coverage_break = FALSE)
 
 col_levels <- c(yp_label(2014:2024), "avg all", "avg excl")
 
@@ -356,7 +369,7 @@ p_heat <- ggplot(heat, aes(column, row)) +
   geom_tile(aes(fill = pmin(pmax(rate, -heat_lim), heat_lim)),
             color = "white", linewidth = 0.25) +
   geom_text(aes(label = "×", color = I(mark_col)), data = filter(heat, spike), size = 2.6) +
-  geom_text(aes(label = "TN", color = I(mark_col)), data = filter(heat, tn_outlier), size = 2) +
+  geom_text(aes(label = "b", color = I(mark_col)), data = filter(heat, coverage_break), size = 2) +
   geom_point(aes(x = 0.2, color = verdict_group),
              data = distinct(heat, VehicleClass, row, verdict_group), size = 1.6) +
   geom_vline(xintercept = 11.5, color = col_ink2, linewidth = 0.4) +
@@ -370,7 +383,7 @@ p_heat <- ggplot(heat, aes(column, row)) +
   scale_color_manual(values = verdict_cols, breaks = names(verdict_cols), name = "Verdict") +
   coord_cartesian(xlim = c(0.2, 13.5), clip = "off") +
   labs(title = "Net import rate by state and yearpair (national-survival weights)",
-       subtitle = "Blue = net importer, red = net exporter. * = dropped from yrs_excl. × = single-yearpair spike. Colour clipped at ±6%. Grey = NA (DC Pickup 2016/17).",
+       subtitle = "Blue = net importer, red = net exporter. * = dropped from yrs_excl. × = single-yearpair spike. b = coverage-break state-year (left out of averages). Colour clipped at ±6%. Grey = NA (DC Pickup 2016/17).",
        x = NULL, y = NULL) +
   theme_nb +
   theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, size = 7),
@@ -388,7 +401,7 @@ p_heat
 ```{r rank-stability}
 #| fig-width: 10
 #| fig-height: 4.5
-xs <- rates |> filter(!tn_outlier, !is.na(rate))
+xs <- rates |> filter(!coverage_break, !is.na(rate))
 
 rank_cor <- map(2014:2024, \(y) {
   this <- xs |> filter(year == y) |> select(VehicleClass, statename, rate)
@@ -599,6 +612,7 @@ save_sankey <- function(s, stem) {
   png_file  <- file.path(sankey_dir, paste0(stem, ".png"))
   htmlwidgets::saveWidget(s, file = html_file, selfcontained = TRUE)
   webshot2::webshot(html_file, file = png_file, vwidth = 920, vheight = 1040, delay = 1)
+  file.copy(png_file, sankey_copy_dir, overwrite = TRUE)
   invisible(png_file)
 }
 
@@ -613,7 +627,9 @@ spike_note <- function(vc, y) {
     filter(VehicleClass == vc, year == y, spike) |>
     arrange(desc(abs(rate)))
   parts <- c(
-    if (y == 2014) "Tennessee 2014/15 is the known outlier the window averages exclude",
+    if (any(coverage_breaks$year == y))
+      paste0("Coverage-break state-years the window averages exclude: ",
+             str_flatten(coverage_breaks$statename[coverage_breaks$year == y], ", ")),
     if (nrow(sp) > 0) paste0("Single-yearpair spikes (state's usual rate in brackets): ",
                              str_flatten(paste0(sp$statename, " ", pct(sp$rate),
                                                 " (", pct(sp$med), ")"), ", "))
@@ -706,17 +722,18 @@ top_sets <- function(k) {
 }
 
 # how many of each yearpair's top-k are also top-k in the reference: the
-# yrs_excl averaged Sankey, or the previous yearpair's Sankey
+# all-years (yrs_all) averaged Sankey, or the previous yearpair's Sankey
+# (the reference was the yrs_excl average until 2026-12-09)
 overlap_counts <- function(k) {
   sets <- top_sets(k) |> filter(period %in% yp_label(2014:2024))
   vs_avg <- top_sets(k) |>
-    filter(period == "avg excl") |>
+    filter(period == "avg all") |>
     select(VehicleClass, ref_exp = exp, ref_imp = imp)
   vs_prev <- sets |>
     mutate(period = yp_label(as.integer(str_sub(period, 1, 4)) + 1)) |>
     select(VehicleClass, period, ref_exp = exp, ref_imp = imp)
   bind_rows(
-    `yrs_excl average`   = left_join(sets, vs_avg, by = join_by(VehicleClass)),
+    `yrs_all average`    = left_join(sets, vs_avg, by = join_by(VehicleClass)),
     `previous yearpair`  = inner_join(sets, vs_prev, by = join_by(VehicleClass, period)),
     .id = "reference") |>
     transmute(reference, VehicleClass, period, k = k,
@@ -744,7 +761,7 @@ role_cols <- c("Top-15 exporter" = col_exp, "Other exporter" = "#d9c2df",
                "Top-15 importer" = col_imp, "Other importer" = "#f6d5b5")
 
 top15_plot <- top15 |>
-  left_join(filter(win_avg, year_set == "yrs_excl") |> select(VehicleClass, statename, ref = Average_stock),
+  left_join(filter(win_avg, year_set == "yrs_all") |> select(VehicleClass, statename, ref = Average_stock),
             by = join_by(VehicleClass, statename)) |>
   mutate(VehicleClass = factor(VehicleClass, levels = classes),
          period = factor(period, levels = col_levels),
@@ -761,7 +778,7 @@ p_top <- ggplot(top15_plot, aes(period, row, fill = role)) +
   scale_x_discrete(labels = \(x) if_else(x %in% yp_label(excl_years), paste0(x, "*"), x)) +
   scale_fill_manual(values = role_cols, name = NULL) +
   labs(title = "Who makes the Sankey's top 15, yearpair by yearpair?",
-       subtitle = "Number = rank by count within exporters / importers. Rows ordered by the yrs_excl average count. * = dropped from yrs_excl.",
+       subtitle = "Number = rank by count within exporters / importers. Rows ordered by the all-years average count. * = dropped from yrs_excl.",
        x = NULL, y = NULL) +
   theme_nb +
   theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1, size = 7),
@@ -904,11 +921,14 @@ nat_counts <- read_csv(file.path(data_dir, "pipeline_national_survival_14to25.cs
   transmute(year = as.integer(str_sub(as.character(year_pair), 1, 4)),
             VehicleClass, age = Age1, N_t = CY1, N_t1 = CY2)
 
-# national survival is exactly the pooled ratio of the 51 states
+# national survival is exactly the pooled ratio of the states, less the
+# coverage-break state-years of that yearpair (tolerances rather than equality:
+# the Velocity-based 2024 file holds fractional counts)
 pooled <- age_counts |>
+  anti_join(coverage_breaks, by = join_by(statename, year)) |>
   summarise(s_t = sum(n_t), s_t1 = sum(n_t1), .by = c(year, VehicleClass, age)) |>
   inner_join(nat_counts, by = join_by(year, VehicleClass, age))
-stopifnot(nrow(pooled) == 11 * 3 * 7, all(pooled$s_t == pooled$N_t), all(pooled$s_t1 == pooled$N_t1))
+stopifnot(nrow(pooled) == 11 * 3 * 7, max(abs(pooled$s_t - pooled$N_t)) < 1e-4, max(abs(pooled$s_t1 - pooled$N_t1)) < 1e-4)
 
 nat_age <- nat_counts |>
   arrange(VehicleClass, year, age) |>
@@ -931,7 +951,7 @@ agemix <- ages |>
             stock_s       = first(stock_s),
             .by = c(VehicleClass, statename, year)) |>
   mutate(rate_agemix = count_agemix / stock_s) |>
-  left_join(select(rates, VehicleClass, statename, year, yearpair, rate, count, stock, tn_outlier),
+  left_join(select(rates, VehicleClass, statename, year, yearpair, rate, count, stock, coverage_break),
             by = join_by(VehicleClass, statename, year))
 
 # the production rates rebuild exactly from the age-level counts (DC Pickup
@@ -939,10 +959,11 @@ agemix <- ages |>
 # trimmed; the counts themselves are fine, so the age-mix version keeps it)
 rebuilt <- agemix |> filter(!is.na(rate))
 stopifnot(max(abs(rebuilt$rate_rebuilt - rebuilt$rate)) < 1e-12,
-          all(agemix$stock_s == agemix$stock))
+          max(abs(agemix$stock_s - agemix$stock)) < 1e-4)
 
-# and the age-mix counts sum to zero nationally in every class x yearpair
-agemix_net <- agemix |> summarise(net = sum(count_agemix), .by = c(VehicleClass, year))
+# and the age-mix counts sum to zero in every class x yearpair over the states
+# that national survival pools (all but that yearpair's coverage breaks)
+agemix_net <- agemix |> filter(!coverage_break) |> summarise(net = sum(count_agemix), .by = c(VehicleClass, year))
 stopifnot(max(abs(agemix_net$net)) < 1e-3)
 
 # exact decomposition of the production gap
@@ -951,15 +972,18 @@ gap_decomp <- ages |>
   summarise(gap_total   = sum(stock_s * w_n * d),
             gap_natmix  = sum((w_n - p_nat) * stock_s * d),
             gap_statemix = sum(stock_s * (p_nat - p_s) * d),
+            # net age-mix count of the states national survival leaves out
+            # (coverage breaks); zero in yearpairs without a break
+            gap_breaks  = sum(n_t1 - S_nat * n_t),
             .by = c(VehicleClass, year)) |>
   left_join(select(balance_year, VehicleClass, year, gross_exports),
             by = join_by(VehicleClass, year))
-stopifnot(max(abs(gap_decomp$gap_total - gap_decomp$gap_natmix - gap_decomp$gap_statemix)) < 1e-6)
+stopifnot(max(abs(gap_decomp$gap_total - gap_decomp$gap_natmix - gap_decomp$gap_statemix - gap_decomp$gap_breaks)) < 1e-4)
 
 agemix |>
   transmute(VehicleClass, statename, year, yearpair, stock,
             rate_production = rate, count_production = count,
-            rate_agemix, count_agemix, tn_outlier) |>
+            rate_agemix, count_agemix, coverage_break) |>
   arrange(VehicleClass, statename, year) |>
   write_csv(file.path(out_dir, "netimports_by_year_production_vs_agemix.csv"))
 
@@ -970,7 +994,8 @@ gap_decomp |>
             `Production gap (veh/yr)` = scales::comma(round(gap_total, -2)),
             `Gap / gross exports` = pct(gap_total / gross_exports, 0.1),
             `from national age mix` = pct(gap_natmix / gap_total),
-            `from state age mixes` = pct(gap_statemix / gap_total)) |>
+            `from state age mixes` = pct(gap_statemix / gap_total),
+            `from coverage-break states` = pct(gap_breaks / gap_total)) |>
   knitr::kable(caption = "Production net national imbalance (gross imports − gross exports) and its exact split. Shares can exceed 100% when the two parts have opposite signs. (DC Pickup 2016/17, NA in production, is included here.)")
 ```
 
@@ -1012,7 +1037,7 @@ p_mix
 #| fig-width: 10
 #| fig-height: 4.5
 agemix_fit <- agemix |>
-  filter(!is.na(rate), !tn_outlier) |>
+  filter(!is.na(rate), !coverage_break) |>
   summarise(r2 = cor(rate, rate_agemix)^2,
             slope = coef(lm(rate_agemix ~ rate))[[2]],
             mean_abs_diff = mean(abs(rate_agemix - rate)),
@@ -1057,7 +1082,7 @@ ggsave(file.path(out_dir, "balance_production_vs_agemix.png"),
 p_bal2
 
 p_scatter <- agemix |>
-  filter(!is.na(rate), !tn_outlier) |>
+  filter(!is.na(rate), !coverage_break) |>
   mutate(VehicleClass = factor(VehicleClass, levels = classes)) |>
   ggplot(aes(rate, rate_agemix)) +
   geom_abline(color = col_base, linewidth = 0.4) +
@@ -1083,7 +1108,7 @@ p_scatter
 # as production's (mean of per-yearpair values; TN 2014/15 dropped)
 agemix_win <- imap(year_sets[c("yrs_all", "yrs_excl")], \(yrs, nm) {
   agemix |>
-    filter(year %in% yrs, !tn_outlier) |>
+    filter(year %in% yrs, !coverage_break) |>
     summarise(flow = mean(count_agemix), rate = mean(rate, na.rm = TRUE),
               .by = c(VehicleClass, statename)) |>
     mutate(year_set = nm)
@@ -1110,7 +1135,7 @@ if (render_sankeys) {
         select(STNAME = statename, flow, rate)
       s <- make_sankey(df,
                        sankey_title(vc, paste("averaged over", year_set_labels[ys]), agemix_basis),
-                       extra_note = "Tennessee 2014/15 dropped as in production, so this window is not exactly balanced.")
+                       extra_note = "Coverage-break state-years dropped as in production, so this window is not exactly balanced.")
       save_sankey(s, sankey_stem(vc, paste0("avg_", ys), "agemix"))
     }
   }
@@ -1126,7 +1151,7 @@ pairs <- tribble(
   "Car", "2023/24",
   "Car", "2024/25",
   "SUV", "2024/25",
-  "Car", "avg_yrs_excl"
+  "Car", "avg_yrs_all"
 )
 for (i in seq_len(nrow(pairs))) {
   cat("\n:::: {layout-ncol=2}\n")
@@ -1153,7 +1178,7 @@ states_with <- function(v, vc = classes) {
 }
 bal_rng <- balance_year |>
   summarise(lo = min(imports_pct_of_exports), hi = max(imports_pct_of_exports), .by = VehicleClass)
-win_bal <- balance_win |> filter(year_set == "yrs_excl")
+win_bal <- balance_win |> filter(year_set == "yrs_all")
 gross_ratio <- balance_year |>
   summarise(mean_year = mean(gross_exports), .by = VehicleClass) |>
   left_join(filter(balance_win, year_set == "yrs_all") |> select(VehicleClass, avg = gross_exports),
@@ -1165,8 +1190,8 @@ sign_flipped <- stability |>
   mutate(txt = paste0(statename, " (", classes, ")")) |>
   pull(txt) |>
   str_flatten_comma(", and ")
-ov15   <- overlap |> filter(k == 15, reference == "yrs_excl average")
-ov5    <- overlap |> filter(k == 5, reference == "yrs_excl average")
+ov15   <- overlap |> filter(k == 15, reference == "yrs_all average")
+ov5    <- overlap |> filter(k == 5, reference == "yrs_all average")
 ov15_p <- overlap |> filter(k == 15, reference == "previous yearpair")
 ```
 
@@ -1178,6 +1203,6 @@ The averages that are *not* stable fall into three groups:
 - **Trending:** `r states_with("Trending")`. The rate drifts by ≥ 1 pp over the decade (BH-adjusted q < 0.05), so the average depends on the window.
 - **Role flips:** `r states_with("Role flips")`. These are mostly near-zero states (|average| ≲ 1.3%) whose sign switches from year to year; their Sankey side (importer vs exporter) in any averaged diagram is not meaningful. Oklahoma is different: its Car and SUV rates step down from around −1% before 2020/21 to −7% to −10% (Car, then −19% in 2024/25) and −3% to −11% (SUV) from 2021/22 on. That is a level shift, which looks more like a data or coverage change than a gradual trend.
 
-**Per-yearpair Sankeys vs averages.** The top of each Sankey is steady: the median yearpair shares `r median(ov15$exporters)` of 15 top exporters and `r median(ov15$importers)` of 15 top importers with the `yrs_excl` averaged Sankey (top 5: `r median(ov5$exporters)` and `r median(ov5$importers)` of 5), and `r median(ov15_p$exporters)` / `r median(ov15_p$importers)` of 15 with the previous yearpair. The lower ranks churn, and two things reshuffle the top. First, spike yearpairs: in 2022/23 Virginia, Missouri and Maryland become the three largest Car and SUV importers. Second, large-stock states near zero: Texas Car is a top-3 exporter in 2015/16 and 2016/17 and the #1 importer in four other yearpairs, yet only a minor importer in the averages. Gross movement is larger in any single yearpair than in the averaged Sankeys: the `yrs_all` averaged Car Sankey shows `r pct(gross_ratio$ratio[gross_ratio$VehicleClass == "Car"])` of the mean per-yearpair gross exports (SUV `r pct(gross_ratio$ratio[gross_ratio$VehicleClass == "SUV"])`, Pickup `r pct(gross_ratio$ratio[gross_ratio$VehicleClass == "Pickup"])`), because averaging counts cancels sign switches.
+**Per-yearpair Sankeys vs averages.** The top of each Sankey is steady: the median yearpair shares `r median(ov15$exporters)` of 15 top exporters and `r median(ov15$importers)` of 15 top importers with the `yrs_all` averaged Sankey (top 5: `r median(ov5$exporters)` and `r median(ov5$importers)` of 5), and `r median(ov15_p$exporters)` / `r median(ov15_p$importers)` of 15 with the previous yearpair. The lower ranks churn, and two things reshuffle the top. First, spike yearpairs: in 2022/23 Virginia, Missouri and Maryland become the three largest Car and SUV importers. Second, large-stock states near zero: Texas Car is a top-3 exporter in 2015/16 and 2016/17 and the #1 importer in four other yearpairs, yet only a minor importer in the averages. Gross movement is larger in any single yearpair than in the averaged Sankeys: the `yrs_all` averaged Car Sankey shows `r pct(gross_ratio$ratio[gross_ratio$VehicleClass == "Car"])` of the mean per-yearpair gross exports (SUV `r pct(gross_ratio$ratio[gross_ratio$VehicleClass == "SUV"])`, Pickup `r pct(gross_ratio$ratio[gross_ratio$VehicleClass == "Pickup"])`), because averaging counts cancels sign switches.
 
-**Balance.** Per yearpair, gross imports run `r pct(bal_rng$lo[bal_rng$VehicleClass == "Car"])`–`r pct(bal_rng$hi[bal_rng$VehicleClass == "Car"])` of gross exports for Car, `r pct(bal_rng$lo[bal_rng$VehicleClass == "SUV"])`–`r pct(bal_rng$hi[bal_rng$VehicleClass == "SUV"])` for SUV and `r pct(bal_rng$lo[bal_rng$VehicleClass == "Pickup"])`–`r pct(bal_rng$hi[bal_rng$VehicleClass == "Pickup"])` for Pickup (the `yrs_excl` averaged Sankeys: Car `r pct(win_bal$imports_pct_of_exports[win_bal$VehicleClass == "Car"], 0.1)`, SUV `r pct(win_bal$imports_pct_of_exports[win_bal$VehicleClass == "SUV"], 0.1)`, Pickup `r pct(win_bal$imports_pct_of_exports[win_bal$VehicleClass == "Pickup"], 0.1)`). Using per-yearpair data does not close the gap; Car is worst in 2023/24 and 2024/25. The gap is not estimation noise: it is exactly the error from applying one synthetic national age mix to every state's actual fleet, mostly the difference between state and national age mixes, plus (for Car since 2020/21) the national car fleet ageing away from the synthetic weights. Counting survivors age by age against national survival (age-mix accounting) balances every yearpair to exactly 100% without any rescaling, while changing state rates very little (R² ≥ `r round(min(agemix_fit$r2), 3)`; mean absolute change `r round(100 * min(agemix_fit$mean_abs_diff), 2)`–`r round(100 * max(agemix_fit$mean_abs_diff), 2)` pp). Since 2026-10-14 the production Sankeys in `survival.qmd` use these age-mix counts for vehicle numbers and ribbon widths, keeping the national-survival-weighted rate for their % labels.
+**Balance.** Per yearpair, gross imports run `r pct(bal_rng$lo[bal_rng$VehicleClass == "Car"])`–`r pct(bal_rng$hi[bal_rng$VehicleClass == "Car"])` of gross exports for Car, `r pct(bal_rng$lo[bal_rng$VehicleClass == "SUV"])`–`r pct(bal_rng$hi[bal_rng$VehicleClass == "SUV"])` for SUV and `r pct(bal_rng$lo[bal_rng$VehicleClass == "Pickup"])`–`r pct(bal_rng$hi[bal_rng$VehicleClass == "Pickup"])` for Pickup (the `yrs_all` averaged Sankeys: Car `r pct(win_bal$imports_pct_of_exports[win_bal$VehicleClass == "Car"], 0.1)`, SUV `r pct(win_bal$imports_pct_of_exports[win_bal$VehicleClass == "SUV"], 0.1)`, Pickup `r pct(win_bal$imports_pct_of_exports[win_bal$VehicleClass == "Pickup"], 0.1)`). Using per-yearpair data does not close the gap; Car is worst in 2023/24 and 2024/25. The gap is not estimation noise: it is exactly the error from applying one synthetic national age mix to every state's actual fleet, mostly the difference between state and national age mixes, plus (for Car since 2020/21) the national car fleet ageing away from the synthetic weights. Counting survivors age by age against national survival (age-mix accounting) balances every yearpair to exactly 100% without any rescaling, while changing state rates very little (R² ≥ `r round(min(agemix_fit$r2), 3)`; mean absolute change `r round(100 * min(agemix_fit$mean_abs_diff), 2)`–`r round(100 * max(agemix_fit$mean_abs_diff), 2)` pp). Since 2026-10-14 the production Sankeys in `survival.qmd` use these age-mix counts for vehicle numbers and ribbon widths, keeping the national-survival-weighted rate for their % labels.
