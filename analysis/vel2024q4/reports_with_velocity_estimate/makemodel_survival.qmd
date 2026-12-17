@@ -1,0 +1,1355 @@
+---
+title: "Survival curves by make, model and powertrain"
+author: "arthur yip"
+format:
+  html:
+    embed-resources: true
+    toc: true
+    toc-depth: 2
+execute:
+  warning: false
+  message: false
+---
+
+Questions:
+
+1. What does the survival curve of a single model look like (Toyota RAV4, Toyota Prius, Nissan Leaf, Tesla Model S, Tesla Model 3), using every Experian snapshot from 2014 to 2026?
+2. How do those curves compare with all vehicles of the same powertrain, and with all vehicles?
+3. Which model years stand behind each part of each curve, and what does that do to the curve?
+
+**Input.** `analysis/viod/mm_panel/national_mm_panel.csv` (git-ignored), built on Kestrel by `kestrel/viod_mm_panel.R` from the 15 Experian vehicles-in-operation snapshots 2014Q4 ... 2023Q4, 2024Q2, 2024Q4, 2025Q4, 2026Q1, 2026Q2. It holds national counts by make × model × model year × fuel type. Section 1 covers how it was built and checked. For year-end 2024 the pooled curves use an *estimated* December snapshot (`national_mm_panel_2024Q4_velocity_est.csv`) in place of the delivered 2024Q4 file; section 2 says why and how.
+
+**Method.** The year-pair approach of `survival.qmd` and `ev_survival.qmd`:
+
+- Take two consecutive year-end snapshots, *t* and *t*+1. For one model-year cohort, annual survival at age *a* = *t* − model year is n(*t*+1) ÷ n(*t*).
+- Pool the year-end pairs 2014/15 ... 2024/25 (2023/24 is left out, section 2): survival at age *a* = Σ n(*t*+1) ÷ Σ n(*t*) over the pairs, after screening (section 2). The Σ n(*t*) is called *vehicle-years at risk* below.
+- Chain the annual rates from age 1 into a cumulative curve, plotted against the age reached (*a* + 1), as far as every age has at least 1,000 vehicle-years at risk. Ages 0 and below are left out because those model years are still being sold.
+
+A curve built this way is a *synthetic* cohort. The data span 11 years, so no model year is followed for more than 11 of them. The young end of a curve comes from recent model years and the old end from early ones. Each figure carries a note saying which model years supply which ages.
+
+```{r setup}
+library(tidyverse)
+library(patchwork)
+
+panel_dir <- here::here("analysis", "viod", "mm_panel")
+out_dir   <- here::here("docs", "figures", "makemodel")
+dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+
+pair_years <- 2014:2024      # start year of each year-end pair
+max_age    <- 30L            # ages above this are not used
+min_n      <- 1000           # vehicle-years at risk an age needs for the curve to go on
+gen_floor  <- 500            # the same, for one generation of a model (section 6)
+bench_min_n <- 20000         # the same, for the benchmark curves
+grow_tol   <- 0.03           # an age 2+ cohort growing by more than this is dropped
+drop_tol   <- 0.03           # shortfall vs the model's usual rate that counts as a collapse
+pair_tol   <- 0.015          # a whole pair is dropped if all-vehicle survival is this far from the other pairs
+forced_drop <- 2023L         # 2023/24 is left out whatever the screen says (section 2)
+# year-end 2024: "velocity" = December snapshot estimated from the Velocity 2024 Q4 totals and the make/model
+# detail of the delivered files (kestrel/velocity_2024q4_4_mm_estimate.R); "delivered" = the delivered 2024Q4 file
+snapshot_2024 <- "velocity"
+
+pt_levels <- c("ICE", "HEV", "PHEV", "BEV", "FCEV", "Other")
+pt_cols   <- c(ICE = "#555555", HEV = "#d98a00", PHEV = "#2a78d6", BEV = "#1baf7a",
+               FCEV = "#8e44ad", Other = "#aaaaaa")
+yp_label  <- \(y) paste0(y, "/", str_sub(y + 1, 3, 4))
+# whole-number axis breaks (ages)
+int_breaks <- \(lim) { s <- max(1, ceiling(diff(lim) / 7)); seq(ceiling(lim[1] / s) * s, floor(lim[2]), by = s) }
+rng       <- \(lo, hi) if_else(lo == hi, as.character(lo), paste0(lo, "–", hi))
+big       <- \(x) scales::comma(signif(x, 3))
+pct       <- \(x, acc = 0.1) scales::percent(x, accuracy = acc)
+
+theme_mm <- theme_minimal(base_size = 11) +
+  theme(panel.grid.minor = element_blank(), legend.position = "top",
+        plot.title.position = "plot", plot.caption.position = "plot",
+        plot.caption = element_text(hjust = 0, size = 8.5, color = "#444444", lineheight = 1.1))
+
+panel <- read_csv(file.path(panel_dir, "national_mm_panel.csv"),
+                  col_types = cols(snapshot = "c", snap_time = "d", make = "c", model = "c",
+                                   make_raw = "c", model_raw = "c", model_year = "i",
+                                   fuel_type_group = "c", fuel_type = "c", powertrain = "c",
+                                   powertrain_fixed = "c", vehicles = "d"))
+side <- \(f) { p <- file.path(panel_dir, f); if (file.exists(p)) read_csv(p, show_col_types = FALSE) else NULL }
+```
+
+# 1. The panel
+
+## Totals
+
+```{r panel-totals}
+checks <- side("panel_checks.csv")
+panel |>
+  summarise(vehicles = sum(vehicles), models = n_distinct(paste(make, model)), .by = snapshot) |>
+  left_join(checks |> select(snapshot, reference, reference_kind, vehicles_unassigned_county), by = join_by(snapshot)) |>
+  transmute(Snapshot = snapshot, Vehicles = scales::comma(vehicles), Reference = scales::comma(reference),
+            `Difference` = pct((vehicles - reference) / reference, 0.001),
+            `Unassigned county` = scales::comma(vehicles_unassigned_county),
+            `Make × model names` = models, `Reference is` = reference_kind) |>
+  knitr::kable(align = "lrrrrrl",
+               caption = "Vehicles per snapshot in the panel against reference totals.")
+```
+
+The five Parquet snapshots match their verified totals exactly. The ten older snapshots are 0.01–0.07% above totals from an independently built file that leaves out vehicles with an unassigned county. Unassigned-county vehicles explain a quarter to three quarters of that gap, depending on the year. What is left (up to about 120,000 vehicles, in 2014 and 2015) was not traced. The reference for 2023 is a rounded figure.
+
+No file had a SQL export footer line, padded strings, a non-numeric count or a non-numeric model year in the columns used here. Every CSV row was read: the row counts match the line counts of the files.
+
+## Vehicle scope by vintage
+
+```{r scope}
+scope <- side("scope_by_snapshot.csv")
+if (!is.null(scope)) {
+  scope |>
+    filter(measure == "category x gvw_class") |>
+    mutate(level = if_else(vehicles < 20000, "all other category / class combinations", level)) |>
+    summarise(vehicles = sum(vehicles), .by = c(snapshot, level)) |>
+    pivot_wider(names_from = snapshot, values_from = vehicles, values_fill = 0) |>
+    mutate(across(-level, scales::comma)) |>
+    knitr::kable(caption = "2023Q4 and later: vehicles by Experian category and GVW class.")
+}
+```
+
+```{r scope-weight}
+if (!is.null(scope)) {
+  scope |>
+    filter(measure == "weight field") |>
+    mutate(level = factor(level, levels = c("<= 6,000 lb", "6,001-8,500", "8,501-10,000", "10,001-14,000",
+                                            "14,001-19,500", "> 19,500", "blank"))) |>
+    arrange(level) |>
+    select(level, snapshot, vehicles) |>
+    pivot_wider(names_from = snapshot, values_from = vehicles, values_fill = 0) |>
+    mutate(across(-level, scales::comma)) |>
+    knitr::kable(caption = "2014Q4-2023Q4: vehicles by the files' weight field. The field mixes curb and gross weights and is blank for about 30% of vehicles, so it is a rough guide only.")
+}
+```
+
+The 2014–2022 files have no category or GVW-class column. From 2023Q4 the files hold two categories, Passenger Car and Light Truck, with GVW classes 1–3 and about 0.1 million class 4–5 vehicles. The older files look the same in scope: they hold the same pickup, van and chassis-cab model names (F-350, Silverado 3500, Sprinter 3500, a few F-450/4500 names), and a small tail above 14,000 lb in the weight field. None of the files holds tractors or other heavy trucks. This is a judgement from model names and the weight field, not from a class code, so a small scope difference between vintages cannot be ruled out. Section 2 checks each year pair for a coverage change in another way.
+
+## Make and model names
+
+Experian's names change between file vintages. The largest change is between the 2020 and 2021 files (F150 → F-150, "C CLASS" → "C-CLASS", Wrangler split into Wrangler and Wrangler Unlimited, hybrids given their own model names). Smaller ones are 2014 → 2015 (GM vans, Miata), 2016 → 2017 (Lexus RX350 → RX) and 2021 → 2022 (Ford E-350). The panel's `make` and `model` columns apply a crosswalk; `make_raw` and `model_raw` keep the source names.
+
+```{r crosswalk}
+xw <- side("model_crosswalk.csv")
+if (!is.null(xw)) {
+  xw |>
+    summarise(`Raw names` = n(), `Vehicle-snapshots` = scales::comma(sum(vehicles)), .by = step) |>
+    rename(Step = step) |>
+    knitr::kable(align = "lrr", caption = paste0(
+      "Crosswalk: ", nrow(xw), " raw make × model names become ", nrow(distinct(xw, make, model)), "."))
+}
+```
+
+- *Spelling*: punctuation, spacing and word order are ignored, and the filler words CLASS, SERIES and VAN(S) are dropped.
+- *Powertrain suffix folded*: names such as "RAV4 PRIME", "RAV4 EV", "PRIUS PRIME", "TUCSON HYBRID" and "KONA ELECTRIC" join the base model. The powertrain column keeps the variants apart. This is needed because the older files put them under the base name already.
+- *Family*: within a make, a name that loses model-year cohorts between two consecutive year-end files is joined to the similarly named one that gains them (Wrangler / Wrangler Unlimited, Silverado 2500 / 2500HD, RX350 / RX). A few joins and vetoes were set by hand. A family is coarser than a trim line, which is the price of following it across vintages.
+
+```{r crosswalk-residual}
+resid <- side("residual_discontinuities.csv")
+if (!is.null(resid)) {
+  resid |>
+    filter(powertrain_fixed != "Other") |>
+    slice_head(n = 15) |>
+    transmute(Pair = pair, Make = make, Model = model, Powertrain = powertrain_fixed,
+              `n(t)` = scales::comma(n_t), `n(t+1)` = scales::comma(n_t1)) |>
+    knitr::kable(align = "llllrr", caption = paste0(
+      "Largest of the ", nrow(resid), " model × powertrain × pair cases that still jump or collapse ",
+      "(cohorts aged 2+, 500+ vehicles, ratio above 1.05 or below 0.75). Some are real attrition of old models."))
+}
+```
+
+What remains unresolved is listed in `residual_discontinuities.csv` next to the panel. It is small next to the fleet, and the screening in section 2 drops those cells model by model. Names that changed make (Datsun / Nissan 280ZX) and names with no shared word were not all joined.
+
+## Powertrain
+
+`powertrain` is Experian's label collapsed to six groups. The detailed fuel type decides, because before 2021 the group "Hybrid" holds plug-in and conventional hybrids together, and "Other" holds CNG, LPG, ethanol and hydrogen:
+
+| Powertrain | Fuel types |
+|---|---|
+| FCEV | any type or group that mentions hydrogen |
+| PHEV | types that mention "plug", and "Electric with Gas Generator" |
+| BEV | "Electric" (also "24kw Electric~Electric" and similar) |
+| HEV | other types that mention "hybrid", except mild hybrids |
+| ICE | gasoline, flex, diesel, biodiesel, CNG, LPG, ethanol, methanol, and "Gas/Electric Mild Hybrid" (new in 2025Q4, split out of Gasoline) |
+| Other | blank fuel type with a blank, "Other" or "Unspecified" group |
+
+The labels are not consistent across vintages. The 2014 and 2015 files have no plug-in label at all: the Volt is "Electric~Gasoline Hybrid", the same label as a 2008 Escape Hybrid. The 2014 file has no fuel type for 13,767 Model S. The i8 is "Electric" in 2015. `powertrain_fixed` gives each make × model × model year a consistent assignment:
+
+1. In the 2014 and 2015 files, "Electric~Gasoline Hybrid" is read as PHEV where the 2016 file labels that cohort plug-in and no longer uses the old label for it (Volt, Fusion Energi, Accord Plug-in).
+2. Within a make × model × model year, a label is kept if it is present in at least half of the snapshots that hold the cohort. This keeps real variants apart (RAV4 gasoline and hybrid). Other labels (blanks, strays, and labels used by only a few vintages) move to the largest kept label.
+3. By hand: every Tesla is BEV. The BMW i3 is BEV in every snapshot, range-extender versions included, because the 2015–2020 files label both versions "Electric" and only the 2021+ files separate them. The Tucson Fuel Cell is FCEV.
+
+```{r powertrain-totals}
+pt_tot <- panel |>
+  pivot_longer(c(powertrain, powertrain_fixed), names_to = "version", values_to = "pt") |>
+  summarise(vehicles = sum(vehicles), .by = c(snapshot, version, pt))
+pt_tot |>
+  filter(pt %in% c("HEV", "PHEV", "BEV", "Other"), snapshot %in% c("2014Q4", "2015Q4", "2016Q4", "2020Q4", "2021Q4", "2025Q4")) |>
+  mutate(version = if_else(version == "powertrain", "labelled", "fixed")) |>
+  pivot_wider(names_from = c(pt, version), values_from = vehicles, values_fill = 0, names_sort = TRUE) |>
+  mutate(across(-snapshot, scales::comma)) |>
+  knitr::kable(caption = "Vehicles by powertrain, as labelled and after the consistent assignment, selected snapshots.")
+```
+
+Two cases cannot be fixed by relabelling, because the plug-in and the hybrid of the same model carry the same label in the 2014 and 2015 files: the Prius Plug-in (about 41,000) and the C-MAX Energi (about 31,000). They sit inside the HEV counts of those two files and appear as PHEV from 2016. The screening drops the affected 2015/16 cells. Section 4 shows what the fix does to the EV curves.
+
+# 2. Year pairs and screening
+
+## The year-end 2024 snapshot
+
+```{r snapshot-2024}
+# sections 2 onward use `panel` with the chosen year-end 2024 snapshot; the delivered file stays in panel_delivered
+panel_delivered <- panel
+if (snapshot_2024 == "velocity") {
+  est_2024 <- read_csv(file.path(panel_dir, "national_mm_panel_2024Q4_velocity_est.csv"), col_types = spec(panel)) |>
+    mutate(snapshot = "2024Q4")
+  stopifnot(nrow(est_2024) == sum(panel$snapshot == "2024Q4"))
+  panel <- bind_rows(filter(panel, snapshot != "2024Q4"), est_2024)
+}
+y24 <- bind_rows(delivered = panel_delivered, used = panel, .id = "version") |>
+  filter(snapshot %in% c("2024Q2", "2024Q4"), model_year <= 2022, model_year >= 1995) |>
+  summarise(n = sum(vehicles), .by = c(version, snapshot)) |>
+  pivot_wider(names_from = c(version, snapshot), values_from = n)
+share_in_delivered <- with(y24, (delivered_2024Q4 - delivered_2024Q2) / (used_2024Q4 - used_2024Q2))
+```
+
+The delivered file labelled 2024Q4 is not used for year-end 2024. Experian's Velocity tool reports 2024 Q4 totals by vehicle type, size, model year and fuel (its total equals Experian's published Q4 2024 vehicles in operation), and for June 2024 it agrees with the delivered 2024Q2 file model year by model year. Against those totals the delivered 2024Q4 file holds only `r pct(share_in_delivered, 1)` of the June-to-December change for model years 1995–2022, and about the same share for every vehicle type and powertrain. Its as-of date is not documented; it behaves like a snapshot from about the end of September, which is an inference and not confirmed by Experian.
+
+Velocity has no make or model, so the December snapshot used here is an estimate:
+
+- each make × model × model year × fuel cell starts from its count in the delivered 2024Q4 file;
+- it continues its own change from June to that file, relative to the Velocity cell it belongs to (type × size × model year × fuel). Model years 2023 and later carry only a quarter of that deviation, because the mix of a model year still on sale shifts too fast;
+- the cells are then scaled to the Velocity December total of their Velocity cell.
+
+On quarters where the answer is known (December 2025 → March 2026 → June 2026, and the three 2024 files before December) a model's deviation from its group in one quarter repeats in the next (correlation 0.82 to 0.98), and the estimated count is off by 0.1 to 0.2% on average for model years two or more years old, and by 0.4 to 0.8% for the model year before the snapshot year. Annual loss at those ages is 1 to 12%, so one cell of the 2024/25 pair carries an error of that size; the pooled curves average it with the other pairs. Model years still on sale (ages 0 and below) cannot be estimated by model and are not used. Scripts: `kestrel/velocity_2024q4_3_mm_validate.R` and `kestrel/velocity_2024q4_4_mm_estimate.R`.
+
+```{r cells}
+yr <- panel |>
+  filter(str_ends(snapshot, "Q4")) |>
+  mutate(year = as.integer(str_sub(snapshot, 1, 4)))
+
+# n(t) and n(t+1) for every cohort; a missing side means no vehicles
+pair_cells <- function(df, keys = character()) {
+  n <- df |> summarise(n = sum(vehicles), .by = all_of(c("year", "model_year", keys)))
+  full_join(rename(n, n_t = n), n |> mutate(year = year - 1L) |> rename(n_t1 = n),
+            by = c("year", "model_year", keys)) |>
+    filter(year %in% pair_years) |>
+    mutate(across(c(n_t, n_t1), \(x) coalesce(x, 0)), age = year - model_year)
+}
+
+all_cells <- pair_cells(yr) |> filter(age >= 1, age <= max_age, n_t > 0)
+```
+
+## A whole pair: 2023/24
+
+```{r pair-screen}
+#| fig-width: 10
+#| fig-height: 4.5
+# all-vehicle survival of each pair, standardised to one age mix (ages 2-25)
+age_w <- all_cells |> filter(age >= 2, age <= 25) |> summarise(w = sum(n_t), .by = age) |> mutate(w = w / sum(w))
+pair_diag <- all_cells |>
+  inner_join(age_w, by = join_by(age)) |>
+  summarise(std_survival = sum(w * n_t1 / n_t), .by = year) |>
+  mutate(dev = std_survival - median(std_survival), dropped = abs(dev) > pair_tol | year %in% forced_drop)
+dropped_pairs <- pair_diag |> filter(dropped) |> pull(year)
+
+p_pair <- all_cells |>
+  filter(age <= 25) |>
+  mutate(pair = yp_label(year), flagged = year %in% dropped_pairs) |>
+  ggplot(aes(age, n_t1 / n_t, group = pair, color = flagged)) +
+  geom_line(linewidth = 0.6) +
+  geom_text(data = \(d) d |> filter(age == 25, flagged | year == max(year) | year == 2022),
+            aes(label = pair), hjust = -0.1, size = 3, show.legend = FALSE) +
+  scale_color_manual(values = c(`FALSE` = "#9a9a9a", `TRUE` = "#c0392b"),
+                     labels = c("kept", "dropped"), name = NULL) +
+  scale_x_continuous(breaks = seq(0, 25, 5), expand = expansion(mult = c(0.02, 0.08))) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "All vehicles: annual survival by age, one line per year pair",
+       x = "Age in year t", y = "Annual survival") +
+  theme_mm
+p_pair
+ggsave(file.path(out_dir, "pair_diagnostic_all_vehicles.png"), p_pair, width = 10, height = 4.5, dpi = 150)
+
+pair_diag |>
+  transmute(Pair = yp_label(year), `Age-standardised survival, ages 2-25` = pct(std_survival),
+            `Difference from the median pair` = pct(dev, 0.01), Used = if_else(dropped, "no", "yes")) |>
+  knitr::kable(align = "lrrl")
+```
+
+```{r pair-screen-text}
+#| echo: false
+d2324 <- pair_diag |> filter(year == 2023)
+a20   <- all_cells |> filter(age == 20) |> mutate(r = n_t1 / n_t)
+# the same 20-year-old cohort (model year 2003) with the delivered 2024Q4 file
+a20_del <- panel_delivered |> filter(snapshot %in% c("2023Q4", "2024Q4"), model_year == 2003) |>
+  summarise(n = sum(vehicles), .by = snapshot) |> arrange(snapshot) |> summarise(r = n[2] / n[1]) |> pull(r)
+```
+
+From the 2023Q4 file to year-end 2024, `r pct(1 - a20$r[a20$year == 2023])` of 20-year-old vehicles leave the data, against `r pct(1 - median(a20$r[a20$year != 2023]))` in a typical pair and `r pct(1 - a20$r[a20$year == 2024])` in 2024/25. With the delivered 2024Q4 file the first figure is `r pct(1 - a20_del)`; the estimated December snapshot closes part of the gap. The shortfall that remains is the same shape at every age and for every model looked at, which scrappage would not be. The pair's age-standardised survival is `r pct(d2324$dev, 0.01)` above the median pair, at the edge of the `r pct(pair_tol, 0.1)` screen, so the screen alone would not settle it: 2023/24 is left out of every pooled curve below by rule (`forced_drop`), as in `survival.qmd`.
+
+```{r sub-annual}
+# the same cohorts through every snapshot from 2022Q4, as loss per year
+steps <- panel |>
+  filter(snapshot >= "2022Q4", model_year %in% c(2018, 2013, 2008, 2003)) |>
+  summarise(n = sum(vehicles), .by = c(snapshot, snap_time, model_year)) |>
+  arrange(model_year, snap_time) |>
+  mutate(snapshot = if_else(snapshot == "2024Q4" & snapshot_2024 == "velocity", "Dec 2024 (est.)", snapshot),
+         step = paste(lag(snapshot), "to", snapshot), years = snap_time - lag(snap_time),
+         loss_per_year = 1 - (n / lag(n))^(1 / years), .by = model_year) |>
+  filter(!is.na(loss_per_year))
+steps |>
+  mutate(col = paste0("MY ", model_year, " (age ", 2023 - model_year, " in 2023)"), cell = pct(loss_per_year)) |>
+  select(Snapshots = step, `Years apart` = years, col, cell) |>
+  pivot_wider(names_from = col, values_from = cell) |>
+  knitr::kable(align = "lrrrrr", caption = "All vehicles of four model years: share leaving the data per year, between consecutive snapshots, annualised with the files' labelled dates.")
+write_csv(steps, file.path(out_dir, "loss_rate_between_snapshots_2022_2026.csv"))
+```
+
+The steps show where the remaining shortfall sits: between the 2023Q4 and 2024Q2 files. From 2024Q2 to the estimated December snapshot, and through 2025 and 2026, losses run at a similar level. The step from 2023Q4 to 2024Q2 is about half of that if the two files are six months apart, as their labels say. It would be in line with the others if the 2023Q4 file were a snapshot from about the end of March 2024: new-vehicle additions between the files point the same way (they equal about three months of U.S. sales, not six). That reading is an inference from the counts. Experian has not confirmed the as-of date of any delivered file, and no Velocity pull exists for year-end 2023 or 2022, so those two files cannot be checked the way 2024 was. If the 2022Q4 file is late in the same way, the 2021/22 pair covers more than twelve months and 2022/23 about twelve; both are kept here.
+
+`survival.qmd` uses the same year-end 2024 replacement at state level and also leaves 2023/24 out of its default averaging window; `ev_survival.qmd` uses 2021/22, 2022/23 and 2024/25.
+
+```{r pair-sensitivity}
+# what dropping 2023/24 does: all vehicles, straight totals, with and without it
+sens <- bind_rows(
+  `2023/24 dropped (used here)` = all_cells |> filter(!year %in% dropped_pairs),
+  `all 11 pairs` = all_cells,
+  `all 11 pairs, delivered 2024Q4 file` = pair_cells(panel_delivered |> filter(str_ends(snapshot, "Q4")) |>
+                                                       mutate(year = as.integer(str_sub(snapshot, 1, 4)))) |>
+    filter(age >= 1, age <= max_age, n_t > 0), .id = "version") |>
+  summarise(s = sum(n_t1) / sum(n_t), .by = c(version, age)) |>
+  arrange(version, age) |>
+  mutate(cum = cumprod(s), age_reached = age + 1L, .by = version)
+sens |>
+  filter(age_reached %in% c(5, 10, 15, 20, 25, 30)) |>
+  transmute(Pairs = version, col = paste("age", age_reached), cell = pct(cum)) |>
+  pivot_wider(names_from = col, values_from = cell) |>
+  knitr::kable(caption = "All vehicles: cumulative survival from age 1 at selected ages reached, with and without the 2023/24 pair, and with the delivered 2024Q4 file in place of the estimated December snapshot.")
+```
+
+## Cells within a pair
+
+```{r screen}
+mm_all <- pair_cells(yr |> rename(pt = powertrain_fixed), c("make", "model", "pt"))
+
+# growth of any cohort of the same make and model year: the sign that vehicles
+# were re-coded from one name or powertrain to another
+# (only growth above the grow_tol screen counts: slow gains of 1-2% a year, as
+# in some pickups, are too common to be evidence of anything)
+make_gain <- mm_all |>
+  summarise(make_gain = sum(pmax(n_t1 - n_t, 0) * (n_t1 > (1 + grow_tol) * n_t)),
+            .by = c(year, make, model_year))
+
+# fallback reference: all vehicles of the powertrain, pooled, unscreened
+pt_ref <- pair_cells(yr |> rename(pt = powertrain_fixed), "pt") |>
+  filter(age >= 1, age <= max_age, n_t > 0, !year %in% dropped_pairs) |>
+  summarise(s_ref = sum(n_t1) / sum(n_t), .by = c(pt, age))
+
+mm <- mm_all |>
+  filter(age >= 1, age <= max_age, n_t > 0) |>
+  mutate(r = n_t1 / n_t)
+own_ref <- mm |>
+  filter(n_t >= 30, !year %in% dropped_pairs) |>
+  summarise(r_med = median(r), n_ref = n(), .by = c(make, model, pt, age))
+mm <- mm |>
+  left_join(own_ref, by = join_by(make, model, pt, age)) |>
+  left_join(pt_ref, by = join_by(pt, age)) |>
+  left_join(make_gain, by = join_by(year, make, model_year)) |>
+  mutate(r_ref = if_else(!is.na(r_med) & n_ref >= 3, r_med, coalesce(s_ref, r_med)),
+         shortfall = r_ref * n_t - n_t1,
+         other_gain = make_gain - pmax(n_t1 - n_t, 0) * (n_t1 > (1 + grow_tol) * n_t),
+         reason = case_when(
+           year %in% dropped_pairs ~ "pair dropped (2023/24: short of a full year of losses)",
+           age >= 2 & n_t1 > (1 + grow_tol) * n_t & n_t1 - n_t >= 5 ~ "cohort aged 2+ grew",
+           n_t >= 50 & n_t1 < 0.5 * r_ref * n_t ~ "cohort vanished",
+           shortfall >= 10 & n_t1 < (r_ref - drop_tol) * n_t & other_gain >= 0.5 * shortfall ~
+             "collapsed while another cohort of the make grew",
+           TRUE ~ NA_character_),
+         kept = is.na(reason),
+         # a large drop with no matching gain anywhere in the make: kept as real
+         unusual = kept & shortfall >= 50 & n_t1 < (r_ref - 0.05) * n_t)
+```
+
+A cell is one make × model × powertrain × model year in one year pair. Before pooling, a cell is dropped if:
+
+- **the cohort grew**: age 2 or more and n(*t*+1) more than `r pct(grow_tol, 1)` above n(*t*). A cohort of used vehicles cannot grow nationally, so this is re-coding or a coverage change (and in rare cases re-registration, such as Volkswagen diesels returning after the emissions fix).
+- **the cohort vanished**: n(*t*+1) under half of what the model's usual rate at that age would leave. This is a name the crosswalk did not resolve.
+- **it collapsed while another cohort grew**: n(*t*+1) more than `r pct(drop_tol, 1)` of n(*t*) below the model's usual rate at that age, *and* other cohorts of the same make and model year grew (each by more than `r pct(grow_tol, 1)`) by at least half of the shortfall in total. The matching gain is the evidence of re-coding (for example Prius hybrids "losing" the plug-ins that get their own label in 2016).
+
+The usual rate is the model's own median over the year pairs at that age, or the powertrain's pooled rate where the model has fewer than three pairs.
+
+A large drop with **no** matching gain is kept, because nothing shows it to be re-coding. The clearest case is the Nissan Leaf in 2017/18 (below): model years 2013–2015 lose 12–22% in one year with nothing appearing elsewhere, at the time off-lease Leafs were being exported. Such cells are counted as "unusual, kept" in the table.
+
+```{r screen-summary}
+screen_summary <- mm |>
+  filter(n_t >= 100) |>
+  mutate(status = coalesce(reason, if_else(unusual, "unusual drop, kept (no matching gain)", "kept"))) |>
+  summarise(cells = n(), vehicles_at_risk = sum(n_t), .by = status) |>
+  mutate(share_of_vehicles = vehicles_at_risk / sum(vehicles_at_risk)) |>
+  arrange(desc(vehicles_at_risk))
+screen_summary |>
+  transmute(Status = status, Cells = scales::comma(cells), `Vehicle-years at risk` = scales::comma(vehicles_at_risk),
+            Share = pct(share_of_vehicles, 0.01)) |>
+  knitr::kable(align = "lrrr", caption = "Screening of cells with 100+ vehicles, all models, ages 1-30.")
+write_csv(screen_summary, file.path(out_dir, "screening_summary.csv"))
+```
+
+## Pooled curves and benchmarks
+
+```{r pool}
+kept <- mm |> filter(kept)
+
+pool <- function(cells, keys) {
+  cells |>
+    summarise(at_risk = sum(n_t), survivors = sum(n_t1), n_pairs = n_distinct(year),
+              pairs = paste(yp_label(sort(unique(year))), collapse = " "),
+              # model years that supply at least 0.5% of the vehicles at this age
+              # (stray records with an impossible model year are ignored)
+              my_min = min(model_year[n_t >= 0.005 * sum(n_t)]),
+              my_max = max(model_year[n_t >= 0.005 * sum(n_t)]), .by = all_of(c(keys, "age"))) |>
+    mutate(survival = survivors / at_risk)
+}
+# cumulative curve from the first age with data, as far as every age has min_n at risk
+cumulate <- function(pooled, keys, floor = min_n) {
+  pooled |>
+    arrange(across(all_of(c(keys, "age")))) |>
+    filter(cumany(at_risk >= floor), .by = all_of(keys)) |>
+    mutate(ok = cumall(at_risk >= floor & age == first(age) + row_number() - 1L), .by = all_of(keys)) |>
+    filter(ok) |>
+    mutate(cum_survival = cumprod(survival), age_reached = age + 1L, start_age = first(age), .by = all_of(keys)) |>
+    select(-ok)
+}
+
+# benchmarks, per pair and age. All vehicles: straight totals, so name and
+# powertrain re-coding cancels out. By powertrain: the kept cells, so that
+# powertrain re-coding (hybrids / plug-ins in 2015/16) does not leak in.
+bench_all_pair <- all_cells |>
+  filter(!year %in% dropped_pairs) |>
+  transmute(year, age, b_all = n_t1 / n_t)
+bench_pt_cells <- kept |> summarise(n_t = sum(n_t), n_t1 = sum(n_t1), .by = c(pt, year, age))
+bench_pt_pair  <- bench_pt_cells |> filter(n_t >= 200) |> transmute(pt, year, age, b_pt = n_t1 / n_t)
+
+# The benchmark curves that are drawn need bench_min_n vehicle-years at risk
+# per age: below that, a powertrain's oldest ages are a handful of unusual
+# models (BEVs older than 13 are Tesla Roadsters and 1990s conversions).
+bench_all <- all_cells |> filter(!year %in% dropped_pairs) |>
+  pool(character()) |> cumulate(character(), bench_min_n)
+bench_pt_all_ages <- kept |>
+  summarise(n_t = sum(n_t), n_t1 = sum(n_t1), .by = c(pt, year, model_year, age)) |>
+  pool("pt")
+bench_pt <- bench_pt_all_ages |> cumulate("pt", bench_min_n)
+bench_pt_pooled <- bench_pt_all_ages |> select(pt, age, b_pt_pooled = survival)
+
+# every make x model x powertrain, with benchmarks matched to the model's own
+# mix of year pairs: what the benchmark's survival would have been at each age
+# over the same pairs, weighted by the model's vehicles
+matched <- kept |>
+  left_join(bench_all_pair, by = join_by(year, age)) |>
+  left_join(bench_pt_pair, by = join_by(pt, year, age)) |>
+  left_join(bench_pt_pooled, by = join_by(pt, age)) |>
+  mutate(b_pt = coalesce(b_pt, b_pt_pooled)) |>
+  summarise(bench_all = sum(n_t * b_all) / sum(n_t),
+            bench_pt = sum(n_t * b_pt) / sum(n_t), .by = c(make, model, pt, age))
+
+curves <- kept |>
+  pool(c("make", "model", "pt")) |>
+  left_join(matched, by = join_by(make, model, pt, age)) |>
+  cumulate(c("make", "model", "pt")) |>
+  mutate(cum_bench_all = cumprod(bench_all), cum_bench_pt = cumprod(bench_pt), .by = c(make, model, pt))
+```
+
+Two benchmarks go on every model's axes:
+
+- **all vehicles**, from straight national totals by model year. Re-coding between names or powertrains cancels out of a total, so no cell screening is needed, only the dropped pair.
+- **all vehicles of the same powertrain**, from the kept cells.
+
+A young model is observed only in recent pairs and only at young ages, so each benchmark is *matched* to the model: at each age it is the benchmark's survival over the same year pairs, weighted by the model's own vehicles. A matched benchmark line therefore covers the same ages as the model's curve. For an ICE model the two benchmark lines nearly coincide, because ICE vehicles are about 97% of all vehicles.
+
+```{r benchmarks}
+#| fig-width: 10
+#| fig-height: 4.8
+bench_long <- bind_rows(
+  bench_pt |> filter(pt %in% c("ICE", "HEV", "PHEV", "BEV")) |> mutate(series = pt),
+  bench_all |> mutate(series = "All vehicles"))
+series_cols <- c(pt_cols[c("ICE", "HEV", "PHEV", "BEV")], `All vehicles` = "#000000")
+
+p_b1 <- bench_long |>
+  ggplot(aes(age, survival, color = series, linetype = series == "All vehicles")) +
+  geom_line(linewidth = 0.8) +
+  scale_color_manual(values = series_cols, name = NULL) +
+  scale_linetype_manual(values = c(`FALSE` = "solid", `TRUE` = "22"), guide = "none") +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Annual survival", x = "Age in year t", y = NULL) + theme_mm
+p_b2 <- bench_long |>
+  ggplot(aes(age_reached, cum_survival, color = series, linetype = series == "All vehicles")) +
+  geom_line(linewidth = 0.8) +
+  scale_color_manual(values = series_cols, name = NULL) +
+  scale_linetype_manual(values = c(`FALSE` = "solid", `TRUE` = "22"), guide = "none") +
+  scale_y_continuous(labels = scales::percent, limits = c(0, 1)) +
+  labs(title = "Cumulative survival from age 1", x = "Age reached", y = NULL) + theme_mm
+p_bench <- (p_b1 + p_b2) + plot_layout(guides = "collect") +
+  plot_annotation(
+    title = "Benchmarks: all vehicles and each powertrain",
+    subtitle = paste0("Pooled over ", length(pair_years) - length(dropped_pairs), " year pairs (",
+                      paste(yp_label(dropped_pairs), collapse = ", "), " dropped); each line stops where fewer than ",
+                      scales::comma(bench_min_n), " vehicle-years are at risk"),
+    caption = str_wrap(paste0(
+      "Vintage note. All-vehicle and ICE curves join model years from the 1980s to 2023: age 25 is model years ",
+      rng(min(bench_all$my_min[bench_all$age == 25]), max(bench_all$my_max[bench_all$age == 25])),
+      " only. The BEV curve beyond age 8 rests on model years 2011-2015, which are mostly Leafs, Model S and ",
+      "compliance cars; the PHEV curve beyond age 8 is mostly Volts. Neither says how today's EVs will last."), 170),
+    theme = theme_mm) & theme(legend.position = "top")
+p_bench
+ggsave(file.path(out_dir, "benchmarks_by_powertrain.png"), p_bench, width = 10, height = 4.8, dpi = 150)
+write_csv(bench_long |> select(series, age, age_reached, survival, cum_survival, at_risk, n_pairs, my_min, my_max),
+          file.path(out_dir, "benchmark_survival.csv"))
+```
+
+# 3. Vintage notes
+
+Each curve gets a note generated from its own cells: which model years supply each part of the age range, where the curve stops and why, and what that implies. For the example models the note also names the generations those model years belong to (from a small hand-written table in the code below; the generation boundaries are the commonly quoted ones and were not checked against Experian fields).
+
+```{r notes}
+# generations of the example models: used only to label model-year ranges
+generations <- tribble(
+  ~make,       ~model,    ~pt,    ~from, ~to,   ~label,
+  "NISSAN",    "LEAF",    "BEV",  2011,  2017,  "first generation, 24 kWh pack (30 kWh from 2016)",
+  "NISSAN",    "LEAF",    "BEV",  2018,  2025,  "second generation, 40-62 kWh",
+  "TESLA",     "MODEL S", "BEV",  2012,  2015,  "launch years, before the 2016 facelift",
+  "TESLA",     "MODEL S", "BEV",  2016,  2020,  "facelifted cars",
+  "TESLA",     "MODEL S", "BEV",  2021,  2026,  "2021 redesign",
+  "TESLA",     "MODEL 3", "BEV",  2017,  2023,  "original design",
+  "TESLA",     "MODEL 3", "BEV",  2024,  2026,  "2024 refresh",
+  "TESLA",     "MODEL Y", "BEV",  2020,  2024,  "original design",
+  "TESLA",     "MODEL Y", "BEV",  2025,  2026,  "2025 refresh",
+  "TOYOTA",    "PRIUS",   "HEV",  2001,  2003,  "first generation",
+  "TOYOTA",    "PRIUS",   "HEV",  2004,  2009,  "second generation",
+  "TOYOTA",    "PRIUS",   "HEV",  2010,  2015,  "third generation",
+  "TOYOTA",    "PRIUS",   "HEV",  2016,  2022,  "fourth generation",
+  "TOYOTA",    "PRIUS",   "HEV",  2023,  2026,  "fifth generation",
+  "TOYOTA",    "PRIUS",   "PHEV", 2012,  2015,  "Prius Plug-in, 4.4 kWh",
+  "TOYOTA",    "PRIUS",   "PHEV", 2017,  2022,  "Prius Prime, 8.8 kWh",
+  "TOYOTA",    "PRIUS",   "PHEV", 2023,  2026,  "second-generation Prime, 13.6 kWh",
+  "TOYOTA",    "RAV4",    "ICE",  1996,  2000,  "first generation",
+  "TOYOTA",    "RAV4",    "ICE",  2001,  2005,  "second generation",
+  "TOYOTA",    "RAV4",    "ICE",  2006,  2012,  "third generation",
+  "TOYOTA",    "RAV4",    "ICE",  2013,  2018,  "fourth generation",
+  "TOYOTA",    "RAV4",    "ICE",  2019,  2025,  "fifth generation",
+  "TOYOTA",    "RAV4",    "HEV",  2016,  2018,  "fourth-generation hybrid",
+  "TOYOTA",    "RAV4",    "HEV",  2019,  2025,  "fifth-generation hybrid",
+  "TOYOTA",    "RAV4",    "PHEV", 2021,  2026,  "RAV4 Prime",
+  "TOYOTA",    "RAV4",    "BEV",  2012,  2014,  "RAV4 EV with a Tesla-supplied pack",
+  "CHEVROLET", "VOLT",    "PHEV", 2011,  2015,  "first generation",
+  "CHEVROLET", "VOLT",    "PHEV", 2016,  2019,  "second generation",
+  "CHEVROLET", "BOLT",    "BEV",  2017,  2023,  "first generation; packs replaced under the 2021 recall",
+  "FORD",      "F-150",   "ICE",  1997,  2003,  "tenth generation",
+  "FORD",      "F-150",   "ICE",  2004,  2008,  "eleventh generation",
+  "FORD",      "F-150",   "ICE",  2009,  2014,  "twelfth generation",
+  "FORD",      "F-150",   "ICE",  2015,  2020,  "thirteenth generation, aluminium body",
+  "FORD",      "F-150",   "ICE",  2021,  2026,  "fourteenth generation",
+  "TOYOTA",    "CAMRY",   "ICE",  1997,  2001,  "1997-2001 generation",
+  "TOYOTA",    "CAMRY",   "ICE",  2002,  2006,  "2002-06 generation",
+  "TOYOTA",    "CAMRY",   "ICE",  2007,  2011,  "2007-11 generation",
+  "TOYOTA",    "CAMRY",   "ICE",  2012,  2017,  "2012-17 generation",
+  "TOYOTA",    "CAMRY",   "ICE",  2018,  2024,  "2018-24 generation",
+  "HONDA",     "CIVIC",   "ICE",  1996,  2000,  "1996-2000 generation",
+  "HONDA",     "CIVIC",   "ICE",  2001,  2005,  "2001-05 generation",
+  "HONDA",     "CIVIC",   "ICE",  2006,  2011,  "2006-11 generation",
+  "HONDA",     "CIVIC",   "ICE",  2012,  2015,  "2012-15 generation",
+  "HONDA",     "CIVIC",   "ICE",  2016,  2021,  "2016-21 generation",
+  "HONDA",     "CIVIC",   "ICE",  2022,  2026,  "2022 generation")
+
+gen_label <- function(mk, md, p, lo, hi) {
+  g <- generations |> filter(make == mk, model == md, pt == p, from <= hi, to >= lo)
+  if (!nrow(g)) return("")
+  paste0(" [", paste(g$label, collapse = "; "), "]")
+}
+
+# the first and last model year each model really has (500+ vehicles in some year-end file)
+model_span <- yr |>
+  rename(pt = powertrain_fixed) |>
+  summarise(n = sum(vehicles), .by = c(make, model, pt, model_year, year)) |>
+  filter(n >= 500) |>
+  summarise(first_my = min(model_year), last_my = max(model_year), .by = c(make, model, pt))
+last_pair <- max(setdiff(pair_years, dropped_pairs))
+n_pairs_used <- length(setdiff(pair_years, dropped_pairs))
+
+vintage_note <- function(cv, mk, md, p) {
+  a0 <- min(cv$age); a1 <- max(cv$age); k <- nrow(cv)
+  span <- model_span |> filter(make == mk, model == md, pt == p)
+  first_my <- if (nrow(span)) span$first_my else min(cv$my_min)
+  brk <- unique(a0 + c(0, ceiling(k / 3), ceiling(2 * k / 3)))
+  bands <- cv |>
+    mutate(band = findInterval(age, brk)) |>
+    summarise(a_lo = min(age), a_hi = max(age), my_lo = min(my_min), my_hi = max(my_max),
+              at_risk = sum(at_risk), .by = band)
+  ages_txt <- \(lo, hi) paste0(if_else(lo == hi, "age ", "ages "), rng(lo, hi))
+  mys_txt  <- \(lo, hi) paste0(if_else(lo == hi, "model year ", "model years "), rng(lo, hi))
+  band_txt <- pmap_chr(bands, \(band, a_lo, a_hi, my_lo, my_hi, at_risk)
+                       paste0(ages_txt(a_lo, a_hi), " from ", mys_txt(my_lo, my_hi),
+                              gen_label(mk, md, p, my_lo, my_hi), " (", big(at_risk), " vehicle-years at risk)"))
+  tail_b <- slice_tail(bands, n = 1); head_b <- slice_head(bands, n = 1)
+
+  start_txt <- if (a0 > 1) paste0(
+    " The curve starts at age ", a0, ", not 1: younger ages are not observed for this model in 2014-2025, ",
+    "so it shows survival among vehicles that reached age ", a0, ".") else ""
+
+  oldest_age <- last_pair - first_my          # age of the first model year at the start of the last pair
+  stop_txt <- if (a1 >= max_age) {
+    paste0(" The curve is cut at age reached ", max_age + 1L, ".")
+  } else if (oldest_age <= a1 + 1L) {
+    paste0(" Right-censored: the first model year (", first_my, ") was only ", oldest_age, " years old at the start of ",
+           yp_label(last_pair), ", so nothing beyond age reached ", a1 + 1L, " can be observed yet.")
+  } else {
+    paste0(" The curve stops at age reached ", a1 + 1L, " because the next age has under ",
+           scales::comma(min_n), " vehicle-years at risk after screening.")
+  }
+
+  tail_n_my <- tail_b$my_hi - tail_b$my_lo + 1L
+  effect_txt <- if (p %in% c("BEV", "PHEV", "FCEV")) {
+    paste0(" Effect: the tail (", ages_txt(tail_b$a_lo, tail_b$a_hi), ") rests on ",
+           mys_txt(tail_b$my_lo, tail_b$my_hi), " alone; later model years have not reached those ages. ",
+           "It describes those early vehicles and their batteries, and need not predict current model years.")
+  } else if (k > n_pairs_used) {
+    paste0(" Effect: no model year is followed for more than ", n_pairs_used, " years, so the curve joins ",
+           mys_txt(head_b$my_lo, head_b$my_hi), " at the young end to ", rng(tail_b$my_lo, tail_b$my_hi),
+           " at the old end. If newer generations last longer or shorter than the old ones, ",
+           "the curve misstates their lifetime survival.")
+  } else {
+    paste0(" Effect: every age pools up to ", max(cv$my_max - cv$my_min + 1L), " model years, ",
+           "so differences between model years are averaged, and the last ages rest on the first ",
+           tail_n_my, " model years only.")
+  }
+  bands_txt <- paste(band_txt, collapse = "; ")
+  paste0("Vintage note. ", str_to_upper(str_sub(bands_txt, 1, 1)), str_sub(bands_txt, 2), ".", start_txt, stop_txt, effect_txt)
+}
+
+curve_notes <- curves |>
+  filter(n() >= 3, .by = c(make, model, pt)) |>
+  nest(cv = -c(make, model, pt)) |>
+  mutate(vintage_note = pmap_chr(list(cv, make, model, pt), vintage_note)) |>
+  select(-cv)
+```
+
+# 4. What the consistent powertrain assignment changes
+
+```{r fix-effect}
+#| fig-width: 10
+#| fig-height: 4.8
+# the same pooling with the powertrain as labelled, and with no cell screening
+# except the dropped pair, so that only the label differs
+raw_curve <- function(col) {
+  pair_cells(yr |> rename(pt = all_of(col)), "pt") |>
+    filter(age >= 1, age <= max_age, n_t > 0, !year %in% dropped_pairs) |>
+    pool("pt") |> cumulate("pt", bench_min_n)
+}
+fix_cmp <- bind_rows(
+  `As labelled` = raw_curve("powertrain"),
+  `Consistent assignment` = raw_curve("powertrain_fixed"),
+  `Consistent assignment + cell screening` = bench_pt, .id = "version") |>
+  filter(pt %in% c("HEV", "PHEV", "BEV"))
+
+p_fix <- fix_cmp |>
+  ggplot(aes(age_reached, cum_survival, color = pt, linetype = version)) +
+  geom_line(linewidth = 0.8) +
+  facet_wrap(~ pt, nrow = 1) +
+  scale_color_manual(values = pt_cols, guide = "none") +
+  scale_linetype_manual(values = c("As labelled" = "13", "Consistent assignment" = "42",
+                                   "Consistent assignment + cell screening" = "solid"), name = NULL) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Cumulative survival of all HEVs, PHEVs and BEVs under three treatments of the powertrain label",
+       subtitle = paste0("Pooled year pairs, ", paste(yp_label(dropped_pairs), collapse = ", "),
+                         " dropped in all three; the as-labelled PHEV curve starts where the label first exists"),
+       x = "Age reached", y = "Share of age-1 vehicles still registered",
+       caption = str_wrap(paste0(
+         "As labelled, plug-in hybrids do not exist in the 2014 and 2015 files, so the 2015/16 pair shows hybrids ",
+         "disappearing and plug-ins appearing from nothing. The consistent assignment repairs the models whose labels ",
+         "can be told apart (Volt, Fusion Energi); the cell screening removes the rest (Prius Plug-in, C-MAX Energi)."), 170)) +
+  theme_mm
+p_fix
+ggsave(file.path(out_dir, "powertrain_fix_effect.png"), p_fix, width = 10, height = 4.8, dpi = 150)
+
+fix_tab <- fix_cmp |>
+  filter(age_reached %in% c(5, 8, 10, 12)) |>
+  select(version, pt, age_reached, cum_survival) |>
+  pivot_wider(names_from = age_reached, values_from = cum_survival, names_prefix = "age ") |>
+  arrange(pt, version)
+fix_tab |>
+  mutate(across(starts_with("age "), \(x) if_else(is.na(x), "", pct(x)))) |>
+  rename(Treatment = version, Powertrain = pt) |>
+  knitr::kable(caption = "Cumulative survival from age 1 at selected ages reached.")
+write_csv(fix_cmp |> select(version, pt, age, age_reached, survival, cum_survival, at_risk),
+          file.path(out_dir, "powertrain_fix_effect.csv"))
+```
+
+```{r fix-by-pair}
+# ev_survival.qmd section 0, redone with make/model in hand: age 2-8 survival by pair
+by_pair <- bind_rows(
+  `as labelled` = pair_cells(yr |> rename(pt = powertrain), "pt"),
+  `consistent` = pair_cells(yr |> rename(pt = powertrain_fixed), "pt"),
+  `consistent + screened` = kept |> summarise(n_t = sum(n_t), n_t1 = sum(n_t1), .by = c(pt, year, model_year, age)),
+  .id = "version") |>
+  filter(age >= 2, age <= 8, pt %in% c("ICE", "HEV", "PHEV", "BEV")) |>
+  summarise(survival = sum(n_t1) / sum(n_t), at_risk = sum(n_t), .by = c(version, year, pt)) |>
+  filter(at_risk >= 2000)
+by_pair |>
+  filter(pt != "ICE" | version == "consistent") |>
+  mutate(col = paste(pt, version), cell = pct(survival)) |>
+  select(year, col, cell) |>
+  pivot_wider(names_from = col, values_from = cell, names_sort = TRUE, values_fill = "") |>
+  arrange(year) |>
+  mutate(year = yp_label(year)) |>
+  rename(Pair = year) |>
+  knitr::kable(caption = "Age 2-8 annual survival by year pair. 2023/24 is shown for reference; it is not used in the pooled curves.")
+write_csv(by_pair, file.path(out_dir, "age2to8_survival_by_pair.csv"))
+```
+
+The table repeats section 0 of `ev_survival.qmd` with make and model in hand.
+
+- **2015/16, plug-in hybrids.** As labelled there are no plug-ins before the 2016 file. The consistent assignment gives the 2014 and 2015 files their Volts and Fusion Energis, but the Prius Plug-in and C-MAX Energi still appear from nothing in 2016, so the pair's PHEV ratio is far above 100% and its HEV ratio is low. The cell screening removes those cells.
+- **2020/21, BEVs.** The dip as labelled is the i3 range-extender versions leaving the "Electric" label in the 2021 file. Treating the i3 as one model removes it.
+- **Over the whole age range** (table above the last), the consistent assignment raises cumulative BEV survival at age 10 by about 3 points. For PHEVs the unscreened curves are too high because of 2015/16, and screening lowers the curve by about 5 points at age 10. The 2017/18 BEV dip is **not** a label problem: it stays after the fix and comes from Leafs, Fiat 500e and other short-range cars of model years 2013–2016 leaving the national fleet.
+
+# 5. Example models
+
+```{r plot-function}
+find_curves <- function(make, model, powertrain = NULL) {
+  mk <- str_to_upper(str_squish(make)); md <- str_to_upper(str_squish(model))
+  out <- curves |> filter(.data$make == mk, .data$model == md)
+  if (!is.null(powertrain)) out <- out |> filter(pt %in% str_to_upper(powertrain))
+  if (!nrow(out)) {
+    near <- curves |> filter(.data$make == mk) |> distinct(model) |> pull(model)
+    hits <- near[str_detect(near, fixed(md))]
+    stop("no curve for ", mk, " ", md, if (!is.null(powertrain)) paste0(" (", powertrain, ")"),
+         ". Models of that make with a curve",
+         if (length(hits)) paste0(" that contain '", md, "': ", paste(hits, collapse = ", "))
+         else paste0(": ", paste(head(sort(near), 40), collapse = ", ")), call. = FALSE)
+  }
+  out
+}
+
+# add the 100% starting point of each cumulative curve (age reached = first age)
+with_origin <- function(cv, keys) {
+  origin <- cv |>
+    summarise(age_reached = min(age), .by = all_of(keys)) |>
+    mutate(cum_survival = 1, cum_bench_pt = 1, cum_bench_all = 1)
+  bind_rows(origin, cv) |> arrange(across(all_of(c(keys, "age_reached"))))
+}
+
+# Survival curve of one make x model. With one powertrain: its cumulative
+# curve against both matched benchmarks, and its annual survival with every
+# year-pair cell. With several powertrains (powertrain = NULL): one curve each.
+plot_mm_survival <- function(make, model, powertrain = NULL, save = TRUE) {
+  cv <- find_curves(make, model, powertrain) |> filter(n() >= 3, .by = pt)
+  if (!nrow(cv)) stop("fewer than 3 ages with ", min_n, "+ vehicle-years at risk", call. = FALSE)
+  mk <- cv$make[1]; md <- cv$model[1]
+  pts <- intersect(pt_levels, unique(cv$pt))
+  notes <- curve_notes |> filter(.data$make == mk, .data$model == md, pt %in% pts)
+  title <- paste0(str_to_title(mk), " ", md, " (", paste(pts, collapse = ", "), ")")
+  x_max <- max(cv$age_reached)
+
+  if (length(pts) == 1) {
+    lines <- bind_rows(
+      cv |> transmute(x = age_reached, y = cum_survival, series = "model"),
+      cv |> transmute(x = age_reached, y = cum_bench_pt, series = "pt"),
+      cv |> transmute(x = age_reached, y = cum_bench_all, series = "all")) |>
+      bind_rows(tibble(x = min(cv$age), y = 1, series = c("model", "pt", "all")))
+    labs_s <- c(model = paste(md, pts), pt = paste0("all ", pts, ", same pairs and ages"),
+                all = "all vehicles, same pairs and ages")
+    p1 <- ggplot(lines, aes(x, y, color = series, linetype = series, linewidth = series)) +
+      geom_line() +
+      geom_point(data = \(d) filter(d, series == "model"), size = 1.4) +
+      scale_color_manual(values = c(model = pt_cols[[pts]], pt = pt_cols[[pts]], all = "#000000"), labels = labs_s,
+                         breaks = names(labs_s), name = NULL) +
+      scale_linetype_manual(values = c(model = "solid", pt = "42", all = "13"), labels = labs_s, breaks = names(labs_s), name = NULL) +
+      scale_linewidth_manual(values = c(model = 1, pt = 0.6, all = 0.6), labels = labs_s, breaks = names(labs_s), name = NULL) +
+      scale_x_continuous(breaks = int_breaks) +
+      scale_y_continuous(labels = scales::percent, limits = c(floor(min(lines$y, na.rm = TRUE) * 10) / 10, NA)) +
+      labs(title = paste0("Cumulative survival from age ", min(cv$age)), x = "Age reached",
+           y = paste0("Share of age-", min(cv$age), " vehicles still registered")) +
+      theme_mm + guides(color = guide_legend(nrow = 3)) + theme(legend.position = "bottom", legend.direction = "vertical")
+    cells <- mm |> filter(.data$make == mk, .data$model == md, pt == pts, age <= max(cv$age), n_t >= 50) |>
+      mutate(status = if_else(kept, "kept", "screened out"))
+    y_lo <- max(0.6, floor(min(c(cv$survival, cv$bench_pt, cells$r[cells$kept])) * 20) / 20)
+    p2 <- ggplot(cv, aes(age, survival)) +
+      geom_hline(yintercept = 1, color = "#c3c2b7", linewidth = 0.4) +
+      geom_point(data = cells, aes(age, pmax(pmin(r, 1.08), y_lo), shape = status), color = pt_cols[[pts]], alpha = 0.45, size = 1.5) +
+      geom_line(linewidth = 0.9, color = pt_cols[[pts]]) +
+      geom_line(aes(y = bench_pt), linetype = "42", linewidth = 0.6, color = pt_cols[[pts]]) +
+      scale_shape_manual(values = c(kept = 16, `screened out` = 4), name = "one model year in one pair") +
+      scale_x_continuous(breaks = int_breaks) +
+      scale_y_continuous(labels = scales::percent) +
+      coord_cartesian(ylim = c(y_lo, 1.08)) +
+      labs(title = "Annual survival: pooled (line), matched benchmark (dashed), cells (points)",
+           x = "Age in year t", y = NULL) +
+      theme_mm + theme(legend.position = "bottom", plot.title = element_text(size = 10.5))
+    p <- p1 + p2 + plot_layout(widths = c(1, 1.15))
+  } else {
+    ba <- bench_all |> filter(age_reached <= x_max) |> with_origin(character())
+    p <- ggplot(with_origin(cv, "pt"), aes(age_reached, cum_survival, color = pt)) +
+      geom_line(data = ba, aes(age_reached, cum_survival, linetype = "all vehicles (pooled, not matched)"),
+                color = "#000000", linewidth = 0.6) +
+      geom_line(linewidth = 1) + geom_point(size = 1.4) +
+      scale_color_manual(values = pt_cols, breaks = pts, name = NULL) +
+      scale_linetype_manual(values = "13", name = NULL) +
+      scale_x_continuous(breaks = int_breaks) +
+      scale_y_continuous(labels = scales::percent) +
+      labs(title = "Cumulative survival from the first age observed (age 1 unless noted)",
+           x = "Age reached", y = "Share still registered") +
+      theme_mm
+  }
+  note_txt <- paste(paste0(if (length(pts) > 1) paste0(notes$pt, ". ") else "", notes$vintage_note), collapse = "\n")
+  p <- p + plot_annotation(
+    title = title,
+    subtitle = paste0("Pooled year-end pairs 2014/15-2024/25 after screening (", paste(yp_label(dropped_pairs), collapse = ", "),
+                      " dropped); Experian national registrations"),
+    caption = paste(map_chr(str_split_1(note_txt, "\n"), \(s) str_wrap(s, 165)), collapse = "\n"),
+    theme = theme_mm)
+  if (save) {
+    stem <- str_to_lower(str_replace_all(paste(mk, md, paste(pts, collapse = "_")), "[^A-Za-z0-9]+", "_"))
+    ggsave(file.path(out_dir, paste0("survival_", stem, ".png")), p, width = 11,
+           height = 5.6 + 0.16 * str_count(str_wrap(note_txt, 165), "\n"), dpi = 150)
+  }
+  p
+}
+
+examples <- tribble(
+  ~make,       ~model,    ~pt,    ~group,
+  "TOYOTA",    "RAV4",    "ICE",  "example",
+  "TOYOTA",    "RAV4",    "HEV",  "example",
+  "TOYOTA",    "RAV4",    "PHEV", "example",
+  "TOYOTA",    "PRIUS",   "HEV",  "example",
+  "TOYOTA",    "PRIUS",   "PHEV", "example",
+  "NISSAN",    "LEAF",    "BEV",  "example",
+  "TESLA",     "MODEL S", "BEV",  "example",
+  "TESLA",     "MODEL 3", "BEV",  "example",
+  "TESLA",     "MODEL Y", "BEV",  "comparator",
+  "CHEVROLET", "VOLT",    "PHEV", "comparator",
+  "CHEVROLET", "BOLT",    "BEV",  "comparator",
+  "FORD",      "F-150",   "ICE",  "comparator",
+  "TOYOTA",    "CAMRY",   "ICE",  "comparator",
+  "HONDA",     "CIVIC",   "ICE",  "comparator") |>
+  mutate(label = paste0(str_to_title(make), " ", model, " (", pt, ")"))
+```
+
+In the panel the plug-in and electric variants sit under the base model name, so "RAV4 PHEV" is the RAV4 Prime (and the 2026 RAV4 plug-in), "RAV4 BEV" is the RAV4 EV, and "Prius PHEV" is the 2012–15 Prius Plug-in together with the Prius Prime.
+
+## Overview
+
+```{r overview}
+#| fig-width: 11
+#| fig-height: 8
+ex_curves <- curves |> inner_join(examples, by = join_by(make, model, pt)) |>
+  mutate(label = factor(label, levels = examples$label))
+ex_long <- ex_curves |>
+  with_origin(c("label", "pt")) |>
+  select(label, pt, age_reached, model = cum_survival, `same powertrain` = cum_bench_pt, `all vehicles` = cum_bench_all) |>
+  pivot_longer(c(model, `same powertrain`, `all vehicles`), names_to = "series", values_to = "cum") |>
+  mutate(series = factor(series, levels = c("model", "same powertrain", "all vehicles")))
+p_over <- ex_long |>
+  ggplot(aes(age_reached, cum, color = pt, linetype = series, linewidth = series)) +
+  geom_line() +
+  facet_wrap(~ label, ncol = 5, scales = "free_x") +
+  scale_color_manual(values = pt_cols, guide = "none") +
+  scale_linetype_manual(values = c(model = "solid", `same powertrain` = "42", `all vehicles` = "13"), name = NULL) +
+  scale_linewidth_manual(values = c(model = 1, `same powertrain` = 0.55, `all vehicles` = 0.55), name = NULL) +
+  scale_x_continuous(breaks = int_breaks) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Cumulative survival from age 1: each model against its matched benchmarks",
+       subtitle = "Benchmarks cover the same year pairs and ages as the model. Note the different age ranges: young models are right-censored.",
+       x = "Age reached", y = "Share of age-1 vehicles still registered") +
+  theme_mm + theme(strip.text = element_text(size = 9))
+p_over
+ggsave(file.path(out_dir, "examples_overview.png"), p_over, width = 11, height = 8, dpi = 150)
+```
+
+```{r example-table}
+at_age <- function(d, a, col) { v <- d[[col]][d$age_reached == a]; if (length(v)) v else NA_real_ }
+ex_tab <- ex_curves |>
+  nest(d = -c(group, label, make, model, pt)) |>
+  mutate(`Model years` = map2_chr(d, seq_along(d), \(d, i) rng(min(d$my_min), max(d$my_max))),
+         a2 = map_dbl(d, \(d) at_age(d, 3, "survival")), a5 = map_dbl(d, \(d) at_age(d, 6, "survival")),
+         a8 = map_dbl(d, \(d) at_age(d, 9, "survival")), a11 = map_dbl(d, \(d) at_age(d, 12, "survival")),
+         c5 = map_dbl(d, \(d) at_age(d, 5, "cum_survival")), c10 = map_dbl(d, \(d) at_age(d, 10, "cum_survival")),
+         oldest = map_int(d, \(d) max(d$age_reached)),
+         c_old = map_dbl(d, \(d) last(d$cum_survival)),
+         b_pt = map_dbl(d, \(d) last(d$cum_bench_pt)), b_all = map_dbl(d, \(d) last(d$cum_bench_all))) |>
+  left_join(curve_notes, by = join_by(make, model, pt)) |>
+  arrange(match(label, examples$label))
+ex_tab |>
+  transmute(Model = label, `Model years` = `Model years`,
+            `Annual, age 2` = pct(a2), `age 5` = pct(a5), `age 8` = pct(a8), `age 11` = pct(a11),
+            `Cumulative to age 5` = pct(c5), `to age 10` = pct(c10),
+            `Oldest age reached` = oldest, `Cumulative there` = pct(c_old),
+            `Same powertrain there` = pct(b_pt), `All vehicles there` = pct(b_all)) |>
+  mutate(across(everything(), \(x) if_else(is.na(x) | x == "NA", "", as.character(x)))) |>
+  knitr::kable(align = "llrrrrrrrrrr",
+               caption = "Example models. Annual = pooled annual survival from that age to the next. Benchmarks are matched to the model's pairs and ages.")
+ex_tab |>
+  transmute(make, model, powertrain = pt, model_years = `Model years`, annual_age2 = a2, annual_age5 = a5, annual_age8 = a8,
+            annual_age11 = a11, cum_to_age5 = c5, cum_to_age10 = c10, oldest_age_reached = oldest,
+            cum_at_oldest = c_old, same_powertrain_at_oldest = b_pt, all_vehicles_at_oldest = b_all, vintage_note) |>
+  write_csv(file.path(out_dir, "example_models_summary.csv"))
+```
+
+```{r example-notes}
+ex_tab |>
+  transmute(Model = label, `Vintage note` = str_remove(vintage_note, "^Vintage note\\. ")) |>
+  knitr::kable(caption = "Vintage note for each example curve, generated from its cells.")
+```
+
+## What was screened for the example models
+
+```{r example-screen}
+ex_cells <- mm |> inner_join(examples, by = join_by(make, model, pt)) |> filter(n_t >= 100)
+ex_screen <- ex_cells |>
+  filter(!kept, !year %in% dropped_pairs) |>
+  summarise(cells = n(), model_years = paste(sort(unique(model_year)), collapse = ", "),
+            at_risk = sum(n_t), ratio = sum(n_t1) / sum(n_t), .by = c(label, year, reason)) |>
+  arrange(match(label, examples$label), year)
+ex_screen |>
+  transmute(Model = label, Pair = yp_label(year), Reason = reason, `Model years` = str_trunc(model_years, 60),
+            `n(t)` = scales::comma(at_risk), `n(t+1) / n(t)` = pct(ratio)) |>
+  knitr::kable(align = "lllllr", caption = paste0(
+    "Cells dropped for the example models (100+ vehicles), besides the whole ", paste(yp_label(dropped_pairs), collapse = ", "), " pair."))
+
+ex_unusual <- ex_cells |>
+  filter(unusual) |>
+  summarise(model_years = paste(sort(unique(model_year)), collapse = ", "), at_risk = sum(n_t),
+            ratio = sum(n_t1) / sum(n_t), usual = sum(n_t * r_ref) / sum(n_t), .by = c(label, year)) |>
+  arrange(match(label, examples$label), year)
+ex_unusual |>
+  transmute(Model = label, Pair = yp_label(year), `Model years` = str_trunc(model_years, 60), `n(t)` = scales::comma(at_risk),
+            `n(t+1) / n(t)` = pct(ratio), `Usual rate at those ages` = pct(usual)) |>
+  knitr::kable(align = "llllrr", caption = "Unusual drops that were kept, because no other cohort of the make grew to match.")
+write_csv(bind_rows(dropped = ex_screen, `unusual, kept` = ex_unusual, .id = "status"),
+          file.path(out_dir, "example_models_screening.csv"))
+```
+
+## Toyota RAV4
+
+```{r rav4-all}
+#| fig-width: 11
+#| fig-height: 6.6
+plot_mm_survival("Toyota", "RAV4")
+```
+
+```{r rav4-ice}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_mm_survival("Toyota", "RAV4", "ICE")
+```
+
+```{r rav4-hev}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_mm_survival("Toyota", "RAV4", "HEV")
+```
+
+```{r rav4-phev}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_mm_survival("Toyota", "RAV4", "PHEV")
+```
+
+## Toyota Prius
+
+```{r prius-hev}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_mm_survival("Toyota", "Prius", "HEV")
+```
+
+```{r prius-phev}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_mm_survival("Toyota", "Prius", "PHEV")
+```
+
+## Nissan Leaf
+
+```{r leaf}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_mm_survival("Nissan", "Leaf", "BEV")
+```
+
+```{r leaf-cohorts}
+#| fig-width: 10
+#| fig-height: 4.6
+# the same cells by model year: generations do not share one curve
+leaf <- mm |> filter(make == "NISSAN", model == "LEAF", pt == "BEV", kept, n_t >= 200)
+p_leaf <- leaf |>
+  mutate(gen = if_else(model_year <= 2017, "first generation (2011-17)", "second generation (2018+)")) |>
+  ggplot(aes(age, r, group = model_year, color = gen)) +
+  geom_line(linewidth = 0.6) +
+  geom_text(data = \(d) d |> slice_max(age, n = 1, by = model_year), aes(label = model_year),
+            hjust = -0.15, size = 2.8, show.legend = FALSE) +
+  scale_color_manual(values = c("#1baf7a", "#0b5c41"), name = NULL) +
+  scale_x_continuous(breaks = 1:14) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Nissan Leaf: annual survival of each model year",
+       subtitle = "Each line is one model year followed through the year pairs (2023/24 dropped). The 2017/18 pair is the dip in the 2013-2016 lines.",
+       x = "Age in year t", y = "Annual survival") +
+  theme_mm
+p_leaf
+ggsave(file.path(out_dir, "leaf_by_model_year.png"), p_leaf, width = 10, height = 4.6, dpi = 150)
+```
+
+## Tesla Model S and Model 3
+
+```{r model-s}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_mm_survival("Tesla", "Model S", "BEV")
+```
+
+```{r model-3}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_mm_survival("Tesla", "Model 3", "BEV")
+```
+
+## Comparators
+
+```{r model-y}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_mm_survival("Tesla", "Model Y", "BEV")
+```
+
+```{r volt}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_mm_survival("Chevrolet", "Volt", "PHEV")
+```
+
+```{r bolt}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_mm_survival("Chevrolet", "Bolt", "BEV")
+```
+
+```{r f150}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_mm_survival("Ford", "F-150", "ICE")
+```
+
+```{r camry}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_mm_survival("Toyota", "Camry", "ICE")
+```
+
+```{r civic}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_mm_survival("Honda", "Civic", "ICE")
+```
+
+The F-150's annual "survival" is above 100% at ages 1–3 in nearly every pair, and in about half of the pairs at ages 4–6: its cohorts gain vehicles for years after sale (late registrations, or vehicles re-coded into the F-150 name), each time by less than the `r pct(grow_tol, 1)` screen. Its curve is therefore biased upward by an unknown amount, and the same may hold for other pickups.
+
+The Bolt's cohorts stop shrinking at ages 5–7 (model years 2017–2019), and some grow slightly. Cars bought back under the 2021 battery recall and later re-registered would look like this, but that was not verified, so the flat end of the Bolt curve should not be read as survival.
+
+# 6. Curves by generation: electric and plug-in models
+
+The curves above pool every model year of a model. Here the same year-pair method is run separately on each generation of the Nissan Leaf and of eight other battery-electric and plug-in hybrid models with long histories, so each line uses only that generation's model years. Three things to keep in mind when reading them:
+
+- **Generation boundaries are hand-written** from public model histories, by model year. A change made part-way through a model year (the Model S facelift in 2016, the 30 kWh Leaf pack on some 2016 trims) is put on one side.
+- **A generation first seen after age 1 is counted from that age.** The first year pair is 2014/15, so the 2011-12 Leaf is first seen at age 2 and its line leaves out whatever was lost before then. The legend says where this applies.
+- **The same age falls in different calendar years for different generations.** A difference between two lines at age 3 can be the vehicles or the years (2017/18 and 2018/19 were bad years for early short-range electric cars; 2023/24 is dropped).
+
+An age needs `r gen_floor` vehicle-years at risk for a generation's curve to continue (lower than the `r min_n` used for whole models, because generations are smaller).
+
+```{r generations}
+gen_sets <- tribble(
+  ~set, ~make, ~model, ~pt, ~from, ~to, ~gen,
+  "Nissan Leaf, by generation", "NISSAN", "LEAF", "BEV", 2011, 2017, "First generation (2011-17), 24-30 kWh",
+  "Nissan Leaf, by generation", "NISSAN", "LEAF", "BEV", 2018, 2023, "Second generation (2018-23), 40-62 kWh",
+  "Nissan Leaf, first generation by battery", "NISSAN", "LEAF", "BEV", 2011, 2012, "2011-12: launch cars, 24 kWh",
+  "Nissan Leaf, first generation by battery", "NISSAN", "LEAF", "BEV", 2013, 2015, "2013-15: revised, 24 kWh",
+  "Nissan Leaf, first generation by battery", "NISSAN", "LEAF", "BEV", 2016, 2017, "2016-17: 30 kWh",
+  "Tesla Model S", "TESLA", "MODEL S", "BEV", 2012, 2015, "2012-15: launch design",
+  "Tesla Model S", "TESLA", "MODEL S", "BEV", 2016, 2020, "2016-20: facelift",
+  "Tesla Model S", "TESLA", "MODEL S", "BEV", 2021, 2023, "2021-23: redesign",
+  "BMW i3", "BMW", "I3", "BEV", 2014, 2016, "2014-16: 22 kWh",
+  "BMW i3", "BMW", "I3", "BEV", 2017, 2018, "2017-18: 33 kWh",
+  "BMW i3", "BMW", "I3", "BEV", 2019, 2021, "2019-21: 42 kWh",
+  "Volkswagen e-Golf", "VOLKSWAGEN", "E-GOLF", "BEV", 2015, 2016, "2015-16: 24 kWh",
+  "Volkswagen e-Golf", "VOLKSWAGEN", "E-GOLF", "BEV", 2017, 2019, "2017-19: 36 kWh",
+  "Chevrolet Bolt", "CHEVROLET", "BOLT", "BEV", 2017, 2019, "2017-19: 60 kWh",
+  "Chevrolet Bolt", "CHEVROLET", "BOLT", "BEV", 2020, 2021, "2020-21: 66 kWh",
+  "Chevrolet Bolt", "CHEVROLET", "BOLT", "BEV", 2022, 2023, "2022-23: restyled, with Bolt EUV",
+  "Chevrolet Volt", "CHEVROLET", "VOLT", "PHEV", 2011, 2015, "First generation (2011-15)",
+  "Chevrolet Volt", "CHEVROLET", "VOLT", "PHEV", 2016, 2019, "Second generation (2016-19)",
+  "Toyota Prius plug-in", "TOYOTA", "PRIUS", "PHEV", 2012, 2015, "Prius Plug-in (2012-15), 4.4 kWh",
+  "Toyota Prius plug-in", "TOYOTA", "PRIUS", "PHEV", 2017, 2022, "Prius Prime (2017-22), 8.8 kWh",
+  "Ford Fusion Energi", "FORD", "FUSION", "PHEV", 2013, 2016, "2013-16: before facelift",
+  "Ford Fusion Energi", "FORD", "FUSION", "PHEV", 2017, 2020, "2017-20: facelift",
+  "BMW X5 plug-in", "BMW", "X5", "PHEV", 2016, 2018, "xDrive40e (2016-18), 9 kWh",
+  "BMW X5 plug-in", "BMW", "X5", "PHEV", 2021, 2023, "xDrive45e (2021-23), 24 kWh")
+gen_pal   <- c("#1baf7a", "#2a78d6", "#d98a00", "#8e44ad")
+
+gen_cells <- kept |>
+  filter(age >= 1) |>
+  inner_join(gen_sets, by = join_by(make, model, pt, between(model_year, from, to)))
+gen_curves <- gen_cells |> pool(c("set", "gen")) |> cumulate(c("set", "gen"), gen_floor)
+# every model year of the same model, pooled, for reference
+gen_all <- kept |>
+  filter(age >= 1) |>
+  inner_join(distinct(gen_sets, set, make, model, pt), by = join_by(make, model, pt)) |>
+  pool("set") |> cumulate("set", gen_floor)
+
+left_at <- function(cs, ar, a) { v <- cs[ar == a]; if (length(v)) v else NA_real_ }
+gen_summary <- gen_curves |>
+  summarise(counted_from_age = min(age), oldest_age_reached = max(age_reached), vehicle_years = sum(at_risk),
+            left_at_3 = left_at(cum_survival, age_reached, 3), left_at_5 = left_at(cum_survival, age_reached, 5),
+            left_at_8 = left_at(cum_survival, age_reached, 8), left_at_10 = left_at(cum_survival, age_reached, 10),
+            lowest_annual = min(survival), age_of_lowest = age[which.min(survival)], .by = c(set, gen)) |>
+  left_join(gen_cells |> summarise(first_pair = min(year), last_pair = max(year), .by = c(set, gen)), by = join_by(set, gen)) |>
+  mutate(order = match(paste(set, gen), paste(gen_sets$set, gen_sets$gen))) |> arrange(order) |> select(-order)
+write_csv(gen_curves, file.path(out_dir, "generation_curves.csv"))
+write_csv(gen_summary, file.path(out_dir, "generation_summary.csv"))
+
+plot_generations <- function(s, save = TRUE) {
+  gens <- gen_sets |> filter(set == s) |> pull(gen)
+  sm <- gen_summary |> filter(set == s) |>
+    mutate(leg = if_else(counted_from_age > 1, paste0(gen, " (counted from age ", counted_from_age, ")"), gen))
+  cv <- gen_curves |> filter(set == s) |> left_join(select(sm, gen, leg), by = join_by(gen)) |>
+    mutate(leg = factor(leg, levels = sm$leg))
+  cv_o <- bind_rows(cv |> summarise(age_reached = min(age), cum_survival = 1, .by = leg), cv) |> arrange(leg, age_reached)
+  al <- gen_all |> filter(set == s, age_reached <= max(cv$age_reached))
+  al_o <- bind_rows(tibble(age_reached = min(al$age), cum_survival = 1), al) |> arrange(age_reached)
+  cols <- set_names(gen_pal[seq_along(sm$leg)], sm$leg)
+  p1 <- ggplot(cv_o, aes(age_reached, cum_survival)) +
+    geom_line(data = al_o, aes(linetype = "all model years pooled"), color = "#555555", linewidth = 0.6) +
+    geom_line(aes(color = leg), linewidth = 1) + geom_point(aes(color = leg), size = 1.4) +
+    scale_color_manual(values = cols, name = NULL) +
+    scale_linetype_manual(values = "42", name = NULL) +
+    scale_x_continuous(breaks = int_breaks) +
+    scale_y_continuous(labels = scales::percent, limits = c(floor(min(cv$cum_survival, al$cum_survival) * 10) / 10, 1)) +
+    labs(title = "Share still registered", x = "Age reached", y = NULL) +
+    theme_mm + guides(color = guide_legend(ncol = 1, order = 1), linetype = guide_legend(order = 2)) +
+    theme(legend.position = "bottom", legend.direction = "vertical", legend.box = "vertical")
+  p2 <- ggplot(cv, aes(age, survival, color = leg)) +
+    geom_hline(yintercept = 1, color = "#c3c2b7", linewidth = 0.4) +
+    geom_line(linewidth = 0.9) + geom_point(size = 1.4) +
+    scale_color_manual(values = cols, guide = "none") +
+    scale_x_continuous(breaks = int_breaks) +
+    scale_y_continuous(labels = scales::percent) +
+    labs(title = "Annual survival at each age", x = "Age in year t", y = NULL) +
+    theme_mm
+  note <- sm |>
+    mutate(txt = paste0(gen, ": ", big(vehicle_years), " vehicle-years at risk, ages ", counted_from_age, "-",
+                        oldest_age_reached - 1L, ", year pairs ", yp_label(first_pair), " to ", yp_label(last_pair), ".")) |>
+    pull(txt) |> paste(collapse = " ")
+  cap <- str_wrap(paste0(note, " Each line uses only the model years named. A line counted from a later age leaves out ",
+                         "earlier losses. Dashed: every model year of the model pooled."), 165)
+  p <- p1 + p2 + plot_layout(widths = c(1, 1)) +
+    plot_annotation(title = s,
+                    subtitle = paste0("Pooled year-end pairs after screening (", paste(yp_label(dropped_pairs), collapse = ", "),
+                                      " dropped); Experian national registrations"),
+                    caption = cap, theme = theme_mm)
+  if (save) {
+    stem <- str_to_lower(str_replace_all(s, "[^A-Za-z0-9]+", "_"))
+    ggsave(file.path(out_dir, paste0("generation_", stem, ".png")), p, width = 11,
+           height = 5.9 + 0.16 * str_count(cap, intToUtf8(10)), dpi = 150)
+  }
+  p
+}
+```
+
+```{r generation-table}
+gen_summary |>
+  transmute(Model = set, Generation = gen, `Counted from age` = counted_from_age,
+            `Vehicle-years` = big(vehicle_years), `Oldest age reached` = oldest_age_reached,
+            `Left at age 3` = pct(left_at_3), `at 5` = pct(left_at_5), `at 8` = pct(left_at_8), `at 10` = pct(left_at_10),
+            `Lowest annual survival` = paste0(pct(lowest_annual), " (age ", age_of_lowest, ")")) |>
+  knitr::kable(align = "llrrrrrrrl",
+               caption = "Share still registered at fixed ages, by generation. Blank: the generation has not reached that age.")
+```
+
+## Nissan Leaf
+
+```{r gen-leaf}
+#| fig-width: 11
+#| fig-height: 6.6
+plot_generations("Nissan Leaf, by generation")
+```
+
+```{r gen-leaf-battery}
+#| fig-width: 11
+#| fig-height: 6.8
+plot_generations("Nissan Leaf, first generation by battery")
+```
+
+```{r gen-leaf-text}
+gl <- function(g, col) gen_summary[[col]][gen_summary$gen == g & str_starts(gen_summary$set, "Nissan Leaf")]
+```
+
+The two generations do not share a curve. The first generation has `r pct(gl("First generation (2011-17), 24-30 kWh", "left_at_5"))` left at age 5 and the second `r pct(gl("Second generation (2018-23), 40-62 kWh", "left_at_5"))`. The whole-model curve in section 5 sits between them at young ages and is first-generation only beyond age 7.
+
+Within the first generation the loss is not spread evenly. It is concentrated at ages 2 and 3 of the 2013-15 and 2016-17 cars (annual survival as low as `r pct(gl("2013-15: revised, 24 kWh", "lowest_annual"))`), which is the 2017/18 and 2018/19 episode described above. After age 4 every first-generation group loses 3-5% a year, much like the second generation. The 2011-12 launch cars were already 5 and 6 years old in 2017/18 and show no dip then, so that episode took nearly-new cars, not old ones. Their line starts at age 2, so it cannot be compared with the others at face value: whatever they lost in their first year or two on the road is not in it.
+
+## Other battery-electric models
+
+```{r gen-model-s}
+#| fig-width: 11
+#| fig-height: 6.6
+plot_generations("Tesla Model S")
+```
+
+```{r gen-i3}
+#| fig-width: 11
+#| fig-height: 6.6
+plot_generations("BMW i3")
+```
+
+```{r gen-egolf}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_generations("Volkswagen e-Golf")
+```
+
+```{r gen-bolt}
+#| fig-width: 11
+#| fig-height: 6.6
+plot_generations("Chevrolet Bolt")
+```
+
+- **Tesla Model S**: the launch and facelift generations follow almost the same line; there is no early-loss episode in either.
+- **BMW i3** (range-extender versions included): each larger battery keeps more of its cars at the same age, and the 22 kWh cars have the dip at ages 2-3.
+- **Volkswagen e-Golf**: the clearest split. The 24 kWh cars lose about a quarter by age 5, most of it at ages 2-3; the 36 kWh cars lose about 5%.
+- **Chevrolet Bolt**: the 2017-19 cars stop shrinking at ages 5-7, and the later groups start lower. Cars bought back under the 2021 battery recall and re-registered would produce both, so these lines say little about durability.
+
+## Plug-in hybrids
+
+```{r gen-volt}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_generations("Chevrolet Volt")
+```
+
+```{r gen-prius}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_generations("Toyota Prius plug-in")
+```
+
+```{r gen-fusion}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_generations("Ford Fusion Energi")
+```
+
+```{r gen-x5}
+#| fig-width: 11
+#| fig-height: 6.4
+plot_generations("BMW X5 plug-in")
+```
+
+- **Chevrolet Volt** and **Toyota Prius plug-in**: the generations track each other closely. Both models keep 94-96% at age 5 in either generation.
+- **Ford Fusion Energi**: the facelifted cars fall away at ages 4-5 (annual survival down to about 90%), where the earlier cars did not. Those ages fall in 2021-2023 for these model years; the counts do not say why.
+- **BMW X5 plug-in**: the 24 kWh xDrive45e is ahead of the 9 kWh xDrive40e at the ages it has reached, which are few.
+
+The plug-in hybrids of model years 2012-14 are the cohorts whose label changed in the 2015/16 files; the cells affected were screened out before pooling (section 2), so the earliest ages of the first Volt, Prius Plug-in and Fusion Energi rest on fewer year pairs than the later ones.
+
+# 7. Any other model
+
+`plot_mm_survival(make, model, powertrain = NULL)` draws the same figure for any make × model in the panel (names as in the panel's `make` and `model` columns, any case). With `powertrain = NULL` it overlays every powertrain of the model that has a curve.
+
+```{r lookup-example}
+#| fig-width: 11
+#| fig-height: 6.2
+plot_mm_survival("honda", "accord")
+```
+
+```{r all-models}
+all_out <- curves |>
+  filter(n() >= 3, .by = c(make, model, pt)) |>
+  left_join(curve_notes, by = join_by(make, model, pt)) |>
+  transmute(make, model, powertrain = pt, age, age_reached, annual_survival = survival, cum_survival,
+            cum_from_age = start_age, vehicle_years_at_risk = at_risk, survivors, n_pairs, pairs,
+            model_year_min = my_min, model_year_max = my_max,
+            same_powertrain_annual = bench_pt, all_vehicles_annual = bench_all,
+            same_powertrain_cum = cum_bench_pt, all_vehicles_cum = cum_bench_all, vintage_note)
+write_csv(all_out, file.path(out_dir, "mm_survival_all_models.csv"))
+write_csv(mm |> filter(n_t >= 50) |>
+            transmute(make, model, powertrain = pt, pair = yp_label(year), model_year, age, n_t, n_t1,
+                      ratio = r, usual_rate = r_ref, kept, reason, unusual_drop_kept = unusual),
+          file.path(out_dir, "mm_survival_cells_by_pair.csv"))
+
+all_out |>
+  summarise(ages = n(), oldest = max(age_reached), at_risk = sum(vehicle_years_at_risk), .by = c(make, model, powertrain)) |>
+  summarise(curves = n(), `median ages covered` = median(ages), `curves reaching age 15+` = sum(oldest >= 15), .by = powertrain) |>
+  arrange(match(powertrain, pt_levels)) |>
+  knitr::kable(caption = paste0("Curves in mm_survival_all_models.csv: every make × model × powertrain with at least 3 consecutive ages of ",
+                                scales::comma(min_n), "+ vehicle-years at risk."))
+```
+
+`docs/figures/makemodel/mm_survival_all_models.csv` has one row per make × model × powertrain × age with annual and cumulative survival, vehicle-years at risk, the year pairs and model years behind it, both matched benchmarks and the vintage note. The threshold is `r scales::comma(min_n)` vehicle-years at risk at every age and at least 3 consecutive ages. `mm_survival_cells_by_pair.csv` has every cell with 50+ vehicles and whether it was kept.
+
+```{r browse}
+DT::datatable(
+  all_out |>
+    summarise(`Ages` = paste0(min(age), "–", max(age)), `Model years` = paste0(min(model_year_min), "–", max(model_year_max)),
+              `Vehicle-years at risk` = sum(vehicle_years_at_risk),
+              `Cumulative at oldest age` = round(last(cum_survival), 3),
+              `Same powertrain there` = round(last(same_powertrain_cum), 3),
+              `Oldest age reached` = max(age_reached), .by = c(make, model, powertrain)) |>
+    arrange(desc(`Vehicle-years at risk`)),
+  rownames = FALSE, filter = "top", options = list(pageLength = 15))
+```
+
+# 8. Side check: 2025Q4 to 2026Q2
+
+The 2026Q2 snapshot is not year-end, so it is not in the pooled curves. As a check on the last pair, the half-year ratio n(2026Q2) ÷ n(2025Q4) is squared to an annual rate and set beside the pooled curve.
+
+```{r half-year}
+#| fig-width: 10
+#| fig-height: 6
+half <- panel |>
+  filter(snapshot %in% c("2025Q4", "2026Q2")) |>
+  rename(pt = powertrain_fixed) |>
+  summarise(n = sum(vehicles), .by = c(snapshot, make, model, pt, model_year)) |>
+  pivot_wider(names_from = snapshot, values_from = n, values_fill = 0) |>
+  mutate(age = 2025L - model_year) |>
+  filter(age >= 1, age <= max_age, `2025Q4` > 0)
+half_ex <- half |>
+  inner_join(examples, by = join_by(make, model, pt)) |>
+  filter(`2025Q4` >= 500) |>
+  mutate(annualised = (`2026Q2` / `2025Q4`)^2, label = factor(label, levels = examples$label))
+last_pair_ex <- mm |> filter(year == 2024, n_t >= 500) |> inner_join(examples, by = join_by(make, model, pt)) |>
+  mutate(label = factor(label, levels = examples$label))
+p_half <- ggplot(ex_curves, aes(age, survival)) +
+  geom_line(aes(color = "pooled year pairs"), linewidth = 0.8) +
+  geom_point(data = last_pair_ex, aes(age, r, color = "2024/25 pair"), size = 1) +
+  geom_point(data = half_ex, aes(age, annualised, color = "2025Q4 to 2026Q2, annualised"), size = 1) +
+  facet_wrap(~ label, ncol = 5, scales = "free_x") +
+  scale_color_manual(values = c("pooled year pairs" = "#555555", "2024/25 pair" = "#2a78d6",
+                                "2025Q4 to 2026Q2, annualised" = "#c0392b"), name = NULL) +
+  scale_x_continuous(breaks = int_breaks) +
+  scale_y_continuous(labels = scales::percent) +
+  coord_cartesian(ylim = c(0.85, 1.02)) +
+  labs(title = "Annual survival by age: pooled curve, the last year pair, and the following half year annualised",
+       x = "Age in 2025 (points) or in year t (line)", y = "Annual survival") +
+  theme_mm + theme(strip.text = element_text(size = 9))
+p_half
+ggsave(file.path(out_dir, "half_year_check_2025Q4_2026Q2.png"), p_half, width = 10, height = 6, dpi = 150)
+
+half_all <- half |> summarise(n1 = sum(`2025Q4`), n2 = sum(`2026Q2`), .by = age) |> mutate(annualised = (n2 / n1)^2)
+```
+
+For all vehicles, the half year annualises to `r pct(half_all$annualised[half_all$age == 5])` at age 5 and `r pct(half_all$annualised[half_all$age == 15])` at age 15, against `r pct(bench_all$survival[bench_all$age == 5])` and `r pct(bench_all$survival[bench_all$age == 15])` in the pooled curve. The annualised half-year rates are above the pooled rates at every age, and most at old ages. A half-year ratio carries seasonality (registrations lapse and renew unevenly through the year), so it is a rough check, not an estimate. The half-year points follow the same age pattern as the pooled curves.
+
+# Caveats
+
+- **Synthetic cohorts.** Every curve joins different model years end to end (section 3 and each figure's note). For EVs the old end is the first generation.
+- **Registrations, not scrappage.** A vehicle that leaves the national registration data has been scrapped, exported, stored or had its registration lapse. The Leaf's 2017/18 drop is consistent with exports, but this data cannot tell export from scrappage.
+- **Age 1 start.** The cumulative curves start at age 1, as in `survival.qmd`. Losses in the first year, and late first registrations, are not in them.
+- **The 2023/24 pair is dropped** on the evidence of section 2. If that pair is in fact a full year, every curve here understates survival (by the amounts in the sensitivity table of section 2 for all vehicles). The cause was not verified: the reading that the 2023Q4 file is later than its label is an inference.
+- **Year-end 2024 is an estimate by model.** Its totals by vehicle type, size, model year and fuel are Velocity's; the split among models is extrapolated (section 2). Every 2024/25 cell rests on it: typical error 0.1–0.2% of the count at ages 2 and over, 0.4–0.8% at age 1.
+- **Screening is rule-based.** The growth screen removes cells above `r pct(1 + grow_tol, 1)` only, so slow gains (F-150) pass. The collapse screen needs a matching gain inside the make, so re-coding across makes passes as attrition, and a real drop that coincides with an unrelated gain could be removed.
+- **Powertrain in 2014–15.** Prius Plug-in and C-MAX Energi cannot be separated from the hybrids in those two files. The i3 range-extender versions are counted as BEV throughout. Mild hybrids are ICE.
+- **Model families are coarser than trims.** Wrangler includes Wrangler Unlimited, Silverado 2500 includes 2500HD, BMW 3 Series includes M3, and plug-in variants sit under the base model.
+- **Benchmarks by powertrain use the screened cells**; the all-vehicle benchmark uses straight totals. They are matched to each model's year pairs and ages, so a benchmark line differs from model to model.
+- **Small models.** A curve needs `r scales::comma(min_n)` vehicle-years at risk per age. Near that floor one percentage point of annual survival is about 10 vehicles, so such curves are noisy.
